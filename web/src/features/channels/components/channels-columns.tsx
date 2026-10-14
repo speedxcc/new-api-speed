@@ -60,11 +60,7 @@ import {
 } from '@/lib/server-error-message'
 import { truncateText } from '@/lib/utils'
 
-import {
-  getCodexUsage,
-  getZhipuUsage,
-  updateChannelBalance,
-} from '../api'
+import { getCodexUsage, getZhipuUsage, updateChannelBalance } from '../api'
 import {
   CHANNEL_STATUS_CONFIG,
   CHANNEL_TYPE_TASK_PLUGIN,
@@ -669,9 +665,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
               <p>{remainingTooltipLabel}</p>
               {channel.type !== 57 &&
                 !zhipuUsageChannel &&
-                !isInferenceChannel && (
-                  <p>{t('Click to update balance')}</p>
-                )}
+                !isInferenceChannel && <p>{t('Click to update balance')}</p>}
             </TooltipContent>
           </Tooltip>
         )}
