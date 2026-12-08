@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -66,7 +65,7 @@ func fetchZhipuUsageForChannel(c *gin.Context, ch *model.Channel) (*service.Zhip
 		return nil, fmt.Errorf("获取智谱套餐用量失败，请稍后重试")
 	}
 	if statusCode != http.StatusOK {
-		return nil, fmt.Errorf("智谱接口返回错误: %d %s", statusCode, zhipuUpstreamErrorMessage(body))
+		return nil, fmt.Errorf("智谱接口返回错误: %d %s", statusCode, service.ZhipuUpstreamErrorMessage(body))
 	}
 
 	usage, err := service.ParseZhipuUsage(body)
@@ -85,40 +84,9 @@ func fetchZhipuUsageForChannel(c *gin.Context, ch *model.Channel) (*service.Zhip
 
 // refreshZhipuChannelUsage 批量/定时任务用：静默刷新智谱渠道套餐用量，失败仅记日志。
 func refreshZhipuChannelUsage(ch *model.Channel) {
-	client, err := service.GetHttpClientWithProxy(ch.GetSetting().Proxy)
-	if err != nil {
-		common.SysError("failed to get http client for zhipu usage: " + err.Error())
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-
-	monitorURL := service.ResolveZhipuMonitorURL(ch.GetBaseURL())
-	statusCode, body, err := service.FetchZhipuUsage(ctx, client, monitorURL, strings.TrimSpace(ch.Key))
-	if err != nil {
+	if _, err := service.RefreshZhipuUsageLive(ctx, ch); err != nil {
 		common.SysError(fmt.Sprintf("failed to fetch zhipu usage (channel %d): %v", ch.Id, err))
-		return
 	}
-	if statusCode != http.StatusOK {
-		common.SysError(fmt.Sprintf("zhipu usage upstream status (channel %d): %d", ch.Id, statusCode))
-		return
-	}
-	usage, err := service.ParseZhipuUsage(body)
-	if err != nil {
-		common.SysError(fmt.Sprintf("failed to parse zhipu usage (channel %d): %v", ch.Id, err))
-		return
-	}
-	if data, err := common.Marshal(usage); err == nil {
-		ch.UpdateUsageInfo(string(data))
-	}
-}
-
-func zhipuUpstreamErrorMessage(body []byte) string {
-	var errResp struct {
-		Msg string `json:"msg"`
-	}
-	if json.Unmarshal(body, &errResp) == nil && errResp.Msg != "" {
-		return errResp.Msg
-	}
-	return ""
 }

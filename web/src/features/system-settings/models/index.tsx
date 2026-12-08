@@ -64,6 +64,7 @@ const defaultModelSettings: ModelSettings = {
   DefaultUseAutoGroup: false,
   'group_ratio_setting.group_special_usable_group': '{}',
   GroupPassThrough: '{}',
+  GroupUsagePanel: '{}',
   RetryTimes: 0,
   ChannelDisableThreshold: '',
   AutomaticDisableChannelEnabled: false,

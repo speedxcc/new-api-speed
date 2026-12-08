@@ -51,6 +51,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   GroupSpecialUsableGroup:
     settings['group_ratio_setting.group_special_usable_group'],
   GroupPassThrough: settings.GroupPassThrough,
+  GroupUsagePanel: settings.GroupUsagePanel,
 })
 
 const BILLING_SECTIONS = [

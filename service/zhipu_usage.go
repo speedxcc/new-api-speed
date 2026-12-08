@@ -255,3 +255,14 @@ func zhipuUnixFromFloat(f float64) int64 {
 		return 0
 	}
 }
+
+// ZhipuUpstreamErrorMessage 从智谱接口的错误响应 body 里提取 msg 字段，供错误展示复用。
+func ZhipuUpstreamErrorMessage(body []byte) string {
+	var errResp struct {
+		Msg string `json:"msg"`
+	}
+	if json.Unmarshal(body, &errResp) == nil && errResp.Msg != "" {
+		return errResp.Msg
+	}
+	return ""
+}

@@ -20,6 +20,7 @@ import { api } from '@/lib/api'
 
 import type {
   FlowQuotaDataItem,
+  GroupChannelUsageData,
   QuotaDataItem,
   TokenUsageStats,
   UptimeGroupResult,
@@ -108,5 +109,20 @@ export async function getUptimeStatus() {
   const res = await api.get<{ success: boolean; data: UptimeGroupResult[] }>(
     '/api/uptime/status'
   )
+  return res.data
+}
+
+// ----------------------------------------------------------------------------
+// Group Channel Quota（用户概览的分组渠道套餐额度面板）
+// ----------------------------------------------------------------------------
+
+// Get quota usage of the current user's group channels (desensitized).
+// `visible=false` means the admin has not enabled the panel for this group.
+export async function getGroupChannelUsage() {
+  const res = await api.get<{
+    success: boolean
+    data?: GroupChannelUsageData
+    message?: string
+  }>('/api/user/self/channel-usage')
   return res.data
 }

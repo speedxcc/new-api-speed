@@ -230,6 +230,7 @@ export type ModelSettings = {
   DefaultUseAutoGroup: boolean
   'group_ratio_setting.group_special_usable_group': string
   GroupPassThrough: string
+  GroupUsagePanel: string
   RetryTimes: number
   ChannelDisableThreshold: string
   AutomaticDisableChannelEnabled: boolean
@@ -291,6 +292,7 @@ export type BillingSettings = {
   DefaultUseAutoGroup: boolean
   'group_ratio_setting.group_special_usable_group': string
   GroupPassThrough: string
+  GroupUsagePanel: string
   PayAddress: string
   EpayId: string
   EpayKey: string

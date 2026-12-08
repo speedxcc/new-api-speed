@@ -74,6 +74,7 @@ type GroupFormValues = {
   DefaultUseAutoGroup: boolean
   GroupSpecialUsableGroup: string
   GroupPassThrough: string
+  GroupUsagePanel: string
 }
 
 type GroupRatioFormProps = {
@@ -249,6 +250,53 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                           <span className='text-sm font-medium'>{g}</span>
                           <Switch
                             checked={!!ptMap[g]}
+                            onCheckedChange={(checked) =>
+                              toggleGroup(g, checked)
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )
+              }}
+            />
+
+            <FormField
+              control={form.control}
+              name='GroupUsagePanel'
+              render={({ field }) => {
+                const panelMap = safeJsonParse<Record<string, boolean>>(
+                  field.value,
+                  { fallback: {}, silent: true }
+                )
+                const toggleGroup = (g: string, checked: boolean) => {
+                  const map = { ...panelMap }
+                  if (checked) {
+                    map[g] = true
+                  } else {
+                    delete map[g]
+                  }
+                  field.onChange(JSON.stringify(map))
+                }
+                return (
+                  <FormItem>
+                    <FormLabel>{t('Group usage panel visibility')}</FormLabel>
+                    <FormDescription>
+                      {t(
+                        'When enabled, users in this group see a quota panel on the overview page showing each channel\'s plan usage and recovery time (channel names are masked).'
+                      )}
+                    </FormDescription>
+                    <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
+                      {groupNames.map((g) => (
+                        <div
+                          key={g}
+                          className='flex items-center justify-between rounded-md border px-3 py-2'
+                        >
+                          <span className='text-sm font-medium'>{g}</span>
+                          <Switch
+                            checked={!!panelMap[g]}
                             onCheckedChange={(checked) =>
                               toggleGroup(g, checked)
                             }

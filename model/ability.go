@@ -47,6 +47,17 @@ func GetGroupEnabledModels(group string) []string {
 	return models
 }
 
+// GetChannelIdsByGroupModel 查询分组+模型绑定的全部渠道 id（不限 enabled，
+// 渠道被禁用后 ability.enabled 会被置 false，但记录仍保留）。
+// 用于额度状态展示：全渠道被自动禁用时反查渠道列表。
+func GetChannelIdsByGroupModel(group string, modelName string) ([]int, error) {
+	var ids []int
+	err := DB.Table("abilities").
+		Where(commonGroupCol+" = ? and model = ?", group, modelName).
+		Distinct("channel_id").Pluck("channel_id", &ids).Error
+	return ids, err
+}
+
 func GetEnabledModels() []string {
 	var models []string
 	// Find distinct models

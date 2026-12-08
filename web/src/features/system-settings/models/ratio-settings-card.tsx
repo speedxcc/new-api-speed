@@ -145,6 +145,7 @@ const createGroupSchema = (t: Translate) =>
     DefaultUseAutoGroup: z.boolean(),
     GroupSpecialUsableGroup: createJsonStringField(t),
     GroupPassThrough: createJsonStringField(t),
+    GroupUsagePanel: createJsonStringField(t),
   })
 
 type ModelFormValues = z.infer<ReturnType<typeof createModelSchema>>
@@ -250,6 +251,7 @@ export function RatioSettingsCard({
       groupDefaults.GroupSpecialUsableGroup
     ),
     GroupPassThrough: normalizeJsonString(groupDefaults.GroupPassThrough),
+    GroupUsagePanel: normalizeJsonString(groupDefaults.GroupUsagePanel),
   })
   const modelSchema = useMemo(() => createModelSchema(t), [t])
   const groupSchema = useMemo(() => createGroupSchema(t), [t])
@@ -288,6 +290,7 @@ export function RatioSettingsCard({
         groupDefaults.GroupSpecialUsableGroup
       ),
       GroupPassThrough: formatJsonForTextarea(groupDefaults.GroupPassThrough),
+      GroupUsagePanel: formatJsonForTextarea(groupDefaults.GroupUsagePanel),
     },
   })
 
@@ -339,6 +342,7 @@ export function RatioSettingsCard({
         groupDefaults.GroupSpecialUsableGroup
       ),
       GroupPassThrough: normalizeJsonString(groupDefaults.GroupPassThrough),
+    GroupUsagePanel: normalizeJsonString(groupDefaults.GroupUsagePanel),
     }
 
     groupForm.reset({
@@ -352,6 +356,7 @@ export function RatioSettingsCard({
         groupDefaults.GroupSpecialUsableGroup
       ),
       GroupPassThrough: formatJsonForTextarea(groupDefaults.GroupPassThrough),
+      GroupUsagePanel: formatJsonForTextarea(groupDefaults.GroupUsagePanel),
     })
   }, [groupDefaults, groupForm])
 
@@ -418,6 +423,7 @@ export function RatioSettingsCard({
           values.GroupSpecialUsableGroup
         ),
         GroupPassThrough: normalizeJsonString(values.GroupPassThrough),
+        GroupUsagePanel: normalizeJsonString(values.GroupUsagePanel),
       }
 
       // Map form field names to API keys (most are 1:1, except GroupSpecialUsableGroup)

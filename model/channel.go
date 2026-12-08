@@ -396,6 +396,14 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 	return channels, err
 }
 
+// GetChannelsByGroup 查询属于某分组的全部渠道（含禁用，含 key——实时刷新用量需要）。
+// 调用方负责不把 key 等敏感字段序列化返回给用户。
+func GetChannelsByGroup(group string) ([]*Channel, error) {
+	var channels []*Channel
+	err := ApplyChannelGroupFilter(DB.Model(&Channel{}), group).Find(&channels).Error
+	return channels, err
+}
+
 func SearchChannels(keyword string, group string, model string, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
 	var channels []*Channel
 	modelsCol := "`models`"

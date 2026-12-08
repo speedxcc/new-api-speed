@@ -325,6 +325,16 @@ const (
 	MsgDistributorNoAvailableChannelTaskPlugin = "distributor.no_available_channel_task_plugin"
 	MsgDistributorInvalidMidjourney            = "distributor.invalid_midjourney_request"
 	MsgDistributorInvalidParseModel            = "distributor.invalid_request_parse_model"
+
+	// 无可用渠道时的分组套餐额度状态增强（GLM 5小时/每周额度限制场景）
+	MsgDistributorNoAvailableChannelQuota = "distributor.no_available_channel_quota"
+	MsgDistributorQuotaChannelLine        = "distributor.quota_channel_line"
+	MsgDistributorQuotaWindow             = "distributor.quota_window"
+	MsgDistributorQuotaWindowNoReset      = "distributor.quota_window_no_reset"
+	MsgDistributorQuotaLabelFiveHour      = "distributor.quota_label_five_hour"
+	MsgDistributorQuotaLabelWeekly        = "distributor.quota_label_weekly"
+	MsgDistributorQuotaStale              = "distributor.quota_stale"
+	MsgDistributorQuotaUnknown            = "distributor.quota_unknown"
 )
 
 // Custom OAuth provider related messages

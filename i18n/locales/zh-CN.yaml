@@ -276,6 +276,14 @@ distributor.no_available_channel: "分组 {{.Group}} 下模型 {{.Model}} 无可
 distributor.no_available_channel_task_plugin: "分组 {{.Group}} 下模型 {{.Model}} 无可用渠道：该模型由任务插件「{{.Plugin}}」认领，但该插件当前没有启用的渠道可服务此模型。若要让其他插件或渠道服务该模型，请在任务插件管理中禁用或覆盖插件「{{.Plugin}}」（distributor）"
 distributor.invalid_midjourney_request: "无效的midjourney请求，{{.Error}}"
 distributor.invalid_request_parse_model: "无效的请求，无法解析模型"
+distributor.no_available_channel_quota: "分组 {{.Group}} 下模型 {{.Model}} 无可用渠道：该分组下可用渠道均已因额度限制被自动禁用，各渠道套餐额度状态如下"
+distributor.quota_channel_line: "{{.Channel}}：{{.Detail}}"
+distributor.quota_window: "{{.Label}} {{.Percent}}% 已用，约 {{.Countdown}} 后重置"
+distributor.quota_window_no_reset: "{{.Label}} {{.Percent}}% 已用"
+distributor.quota_label_five_hour: "5小时窗口"
+distributor.quota_label_weekly: "每周窗口"
+distributor.quota_stale: "（数据更新于 {{.Time}}）"
+distributor.quota_unknown: "额度状态未知"
 
 # Custom OAuth provider messages
 custom_oauth.not_found: "自定义 OAuth 提供商不存在"

@@ -275,6 +275,14 @@ distributor.no_available_channel: "No available channel for model {{.Model}} und
 distributor.no_available_channel_task_plugin: "No available channel for model {{.Model}} under group {{.Group}}: the model is claimed by task plugin \"{{.Plugin}}\", which has no enabled channel serving it. To let another plugin or channel serve this model, disable or override plugin \"{{.Plugin}}\" in the task plugin console (distributor)"
 distributor.invalid_midjourney_request: "Invalid Midjourney request: {{.Error}}"
 distributor.invalid_request_parse_model: "Invalid request, unable to parse model"
+distributor.no_available_channel_quota: "No available channel for model {{.Model}} under group {{.Group}}: all usable channels in this group were auto-disabled due to quota limits. Plan usage of each channel:"
+distributor.quota_channel_line: "{{.Channel}}: {{.Detail}}"
+distributor.quota_window: "{{.Label}} {{.Percent}}% used, resets in about {{.Countdown}}"
+distributor.quota_window_no_reset: "{{.Label}} {{.Percent}}% used"
+distributor.quota_label_five_hour: "5-hour window"
+distributor.quota_label_weekly: "Weekly window"
+distributor.quota_stale: " (data updated at {{.Time}})"
+distributor.quota_unknown: "quota status unknown"
 
 # Custom OAuth provider messages
 custom_oauth.not_found: "Custom OAuth provider not found"

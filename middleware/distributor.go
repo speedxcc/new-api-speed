@@ -179,7 +179,12 @@ func Distribute() func(c *gin.Context) {
 						return
 					}
 					if channel == nil {
-						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, noAvailableChannelMessage(c, usingGroup, modelRequest.Model), types.ErrorCodeModelNotFound)
+						message := noAvailableChannelMessage(c, usingGroup, modelRequest.Model)
+						// 全部渠道被额度限制自动禁用时，附加各渠道套餐额度与恢复时间
+						if quotaMsg := quotaStatusMessage(c, usingGroup, modelRequest.Model); quotaMsg != "" {
+							message = quotaMsg
+						}
+						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, message, types.ErrorCodeModelNotFound)
 						return
 					}
 				}

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ZhipuUsageInfo } from '@/features/channels/types'
 import type { TimeGranularity } from '@/lib/time'
 
 // ============================================================================
@@ -280,4 +281,21 @@ export interface FAQItem {
   id?: number
   question: string
   answer: string
+}
+
+// ============================================================================
+// Group Channel Quota Types（用户概览的分组渠道套餐额度面板）
+// ============================================================================
+
+export interface GroupChannelUsageItem {
+  label: string // 脱敏渠道名：渠道1 / 渠道2…
+  status: number // 1 启用 2 手动禁用 3 自动禁用
+  usage?: ZhipuUsageInfo
+  stale: boolean // true=实时刷新失败，usage 是缓存数据
+}
+
+export interface GroupChannelUsageData {
+  visible: boolean
+  group: string
+  channels: GroupChannelUsageItem[]
 }
