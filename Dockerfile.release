@@ -6,7 +6,13 @@
 # ===========================================================================
 
 # ---------- Stage 1: 构建前端 ----------
-FROM oven/bun:1 AS builder-web
+# 与上游 Dockerfile 一致，按摘要固定 bun 版本
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder-web
+
+# npm 源，默认国内镜像（本地/国内构建直连 registry.npmjs.org 容易失败）；
+# 海外构建可 --build-arg NPM_REGISTRY=https://registry.npmjs.org 覆盖
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV BUN_CONFIG_REGISTRY=${NPM_REGISTRY}
 
 WORKDIR /build/web
 COPY web/package.json web/bun.lock ./
@@ -16,7 +22,8 @@ COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
 
 # ---------- Stage 2: 构建后端 ----------
-FROM golang:1.26.1-alpine AS builder-go
+# 版本须满足 go.mod 的最低要求（与上游 Dockerfile 保持一致，按摘要固定）
+FROM golang:1.26.10-alpine@sha256:9ce231b28998b32e116927c61aa5c406183061d4f3f2d61b292c88e7f6bdf7ca AS builder-go
 
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
 ARG TARGETOS
@@ -27,9 +34,11 @@ ENV GOEXPERIMENT=greenteagc
 WORKDIR /build
 
 ADD go.mod go.sum ./
-# relaykit 是通过 replace 引用的本地子模块；go mod download 解析主模块图时
-# 需要它的 go.mod 存在。
+# relaykit / tokenkit / pluginkit 是通过 replace 引用的本地子模块；
+# go mod download 解析主模块图时需要它们的 go.mod 存在。
 ADD relaykit/go.mod ./relaykit/go.mod
+ADD tokenkit/go.mod ./tokenkit/go.mod
+ADD pluginkit/go.mod ./pluginkit/go.mod
 RUN go mod download
 
 COPY . .
@@ -39,7 +48,12 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 # ---------- Stage 3: 运行时镜像 ----------
 FROM debian:bookworm-slim
 
-RUN apt-get update \
+# debian 源，默认清华镜像（deb.debian.org / aliyun 在部分网络下不可达）；
+# 海外构建可 --build-arg DEBIAN_MIRROR=deb.debian.org 覆盖
+ARG DEBIAN_MIRROR=mirrors.tuna.tsinghua.edu.cn
+RUN sed -i "s|deb.debian.org|${DEBIAN_MIRROR}|g; s|security.debian.org|${DEBIAN_MIRROR}|g" \
+      /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
