@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -159,7 +158,7 @@ func FetchZhipuUsage(
 }
 
 // ParseZhipuUsage 将智谱 quota/limit 响应归一化：
-// TOKENS_LIMIT 按重置时间升序，前两个分别对应 5小时 / 每周窗口；TIME_LIMIT 为 MCP 每月次数。
+// TOKENS_LIMIT 按距重置的时间跨度归类为 5小时/每周窗口；TIME_LIMIT 为 MCP 每月次数。
 func ParseZhipuUsage(body []byte) (*ZhipuUsageInfo, error) {
 	var resp zhipuQuotaLimitResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
@@ -195,27 +194,45 @@ func ParseZhipuUsage(body []byte) (*ZhipuUsageInfo, error) {
 		}
 	}
 
-	sort.SliceStable(tokenWindows, func(i, j int) bool {
-		if tokenWindows[i].ResetAt == tokenWindows[j].ResetAt {
-			return tokenWindows[i].UsedPercent < tokenWindows[j].UsedPercent
-		}
-		if tokenWindows[i].ResetAt == 0 {
-			return false
-		}
-		if tokenWindows[j].ResetAt == 0 {
-			return true
-		}
-		return tokenWindows[i].ResetAt < tokenWindows[j].ResetAt
-	})
-	if len(tokenWindows) > 0 {
-		fiveHour := tokenWindows[0]
-		info.FiveHour = &fiveHour
-	}
-	if len(tokenWindows) > 1 {
-		weekly := tokenWindows[1]
-		info.Weekly = &weekly
-	}
+	info.FiveHour, info.Weekly = classifyZhipuTokenWindows(tokenWindows)
 	return info, nil
+}
+
+// classifyZhipuTokenWindows 把 TOKENS_LIMIT 条目归类为 5小时/每周窗口。
+// 官方接口没有显式的窗口标识，用距重置的时间跨度区分：5小时窗口重置必然
+// 在 5 小时内，每周窗口在 5 小时~7 天之间。拿不到有效重置时间的条目（如
+// lite 套餐 5 小时窗口的 nextResetTime 为 null）按官方返回顺序兜底——
+// 官方先返回 5 小时窗口再返回每周窗口。
+func classifyZhipuTokenWindows(entries []ZhipuUsageWindow) (fiveHour, weekly *ZhipuUsageWindow) {
+	const fiveHourMax = 5*time.Hour + 15*time.Minute // 少量缓冲，容忍接口时间偏差
+	const weeklyMax = 8 * 24 * time.Hour
+
+	var pending []ZhipuUsageWindow
+	// 第一遍：周窗口判据无歧义——重置距离在 5h~8d 之间的只能是每周窗口
+	for i := range entries {
+		w := entries[i]
+		if w.ResetAt > 0 {
+			diff := time.Until(time.Unix(w.ResetAt, 0))
+			if diff > fiveHourMax && diff <= weeklyMax {
+				if weekly == nil {
+					weekly = &w
+				}
+				continue
+			}
+		}
+		// 无重置时间、已过期或 ≤5h（可能是 5 小时窗口，也可能是快重置的周窗口）
+		pending = append(pending, w)
+	}
+	// 第二遍：待定条目按官方顺序填空槽，第一个进 5 小时槽
+	for i := range pending {
+		w := pending[i]
+		if fiveHour == nil {
+			fiveHour = &w
+		} else if weekly == nil {
+			weekly = &w
+		}
+	}
+	return fiveHour, weekly
 }
 
 // parseZhipuResetTime 官方文档未明确 nextResetTime 格式，兼容 unix 秒/毫秒与常见字符串写法，解析失败返回 0。
