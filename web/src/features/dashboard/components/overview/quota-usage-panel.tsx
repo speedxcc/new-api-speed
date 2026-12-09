@@ -184,10 +184,29 @@ function UsageWindowCard(props: { label: string; window: ZhipuUsageWindow }) {
       {usageWindow.reset_at > 0 && (
         <p className='text-muted-foreground text-xs'>
           {countdown
-            ? t('Resets in about {{countdown}}', { countdown })
+            ? t('Resets in about {{countdown}} ({{time}})', {
+                countdown,
+                time: formatQuotaResetClock(usageWindow.reset_at),
+              })
             : t('Resetting soon')}
         </p>
       )}
     </div>
   )
+}
+
+// formatQuotaResetClock 重置时刻的紧凑显示：当天只显示时分(14:23)，
+// 跨天显示 月-日 时分(12-11 14:23)。
+function formatQuotaResetClock(resetAt: number, now = new Date()): string {
+  const t = new Date(resetAt * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(t.getHours())}:${pad(t.getMinutes())}`
+  const sameDay =
+    t.getFullYear() === now.getFullYear() &&
+    t.getMonth() === now.getMonth() &&
+    t.getDate() === now.getDate()
+  if (sameDay) {
+    return hm
+  }
+  return `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${hm}`
 }

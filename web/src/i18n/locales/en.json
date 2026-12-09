@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "Reset Two-Factor Authentication",
     "Reset usage window": "Reset usage window",
     "Resets at:": "Resets at:",
-    "Resets in about {{countdown}}": "Resets in about {{countdown}}",
+    "Resets in about {{countdown}} ({{time}})": "Resets in about {{countdown}} ({{time}})",
     "Resetting soon": "Resetting soon",
     "Resets in:": "Resets in:",
     "Resetting...": "Resetting...",

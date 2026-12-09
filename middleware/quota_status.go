@@ -89,12 +89,23 @@ func formatQuotaWindowLine(c *gin.Context, labelKey string, w *service.ZhipuUsag
 			"Label":     i18n.T(c, labelKey),
 			"Percent":   percent,
 			"Countdown": formatQuotaCountdown(w.ResetAt),
+			"Time":      formatQuotaResetTime(w.ResetAt, time.Now()),
 		})
 	}
 	return i18n.T(c, i18n.MsgDistributorQuotaWindowNoReset, map[string]any{
 		"Label":   i18n.T(c, labelKey),
 		"Percent": percent,
 	})
+}
+
+// formatQuotaResetTime 重置时刻的紧凑显示：当天只显示时分(14:23)，
+// 跨天显示 月-日 时分(12-11 14:23)。
+func formatQuotaResetTime(resetAt int64, now time.Time) string {
+	t := time.Unix(resetAt, 0)
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return t.Format("01-02 15:04")
 }
 
 // formatQuotaCountdown 重置时间倒计时人性化：5m / 1h43m / 3d16h

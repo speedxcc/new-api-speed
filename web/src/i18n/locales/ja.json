@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "2要素認証のリセット",
     "Reset usage window": "使用量ウィンドウをリセット",
     "Resets at:": "リセット時刻：",
-    "Resets in about {{countdown}}": "約 {{countdown}} 後にリセット",
+    "Resets in about {{countdown}} ({{time}})": "約 {{countdown}} 後にリセット（{{time}}）",
     "Resetting soon": "まもなくリセット",
     "Resets in:": "リセットまで：",
     "Resetting...": "リセット中...",

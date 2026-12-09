@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "Réinitialiser 2FA",
     "Reset usage window": "Réinitialiser la fenêtre d’utilisation",
     "Resets at:": "Réinitialisation :",
-    "Resets in about {{countdown}}": "Réinitialisation dans environ {{countdown}}",
+    "Resets in about {{countdown}} ({{time}})": "Réinitialisation dans environ {{countdown}} ({{time}})",
     "Resetting soon": "Réinitialisation imminente",
     "Resets in:": "Réinitialise dans :",
     "Resetting...": "Réinitialisation...",

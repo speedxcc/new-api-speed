@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "Đặt lại Xác thực hai yếu tố",
     "Reset usage window": "Đặt lại cửa sổ mức dùng",
     "Resets at:": "Đặt lại lúc:",
-    "Resets in about {{countdown}}": "Đặt lại sau khoảng {{countdown}}",
+    "Resets in about {{countdown}} ({{time}})": "Đặt lại sau khoảng {{countdown}} ({{time}})",
     "Resetting soon": "Sắp đặt lại",
     "Resets in:": "Đặt lại sau:",
     "Resetting...": "Đang đặt lại...",

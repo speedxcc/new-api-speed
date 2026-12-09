@@ -28,3 +28,25 @@ func TestFormatQuotaCountdown(t *testing.T) {
 		})
 	}
 }
+
+// formatQuotaResetTime：当天只显示时分，跨天显示 月-日 时分。
+func TestFormatQuotaResetTime(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
+	cases := []struct {
+		name    string
+		resetAt time.Time
+		want    string
+	}{
+		{"当天", time.Date(2026, 12, 9, 14, 23, 0, 0, time.Local), "14:23"},
+		{"跨天", time.Date(2026, 12, 12, 3, 5, 0, 0, time.Local), "12-12 03:05"},
+		{"跨月", time.Date(2027, 1, 2, 9, 0, 0, 0, time.Local), "01-02 09:00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatQuotaResetTime(tc.resetAt.Unix(), now)
+			if got != tc.want {
+				t.Errorf("formatQuotaResetTime(%v) = %q, want %q", tc.resetAt, got, tc.want)
+			}
+		})
+	}
+}

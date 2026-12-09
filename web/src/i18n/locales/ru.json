@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "Сброс 2FA",
     "Reset usage window": "Сбросить окно использования",
     "Resets at:": "Сброс в:",
-    "Resets in about {{countdown}}": "Сброс примерно через {{countdown}}",
+    "Resets in about {{countdown}} ({{time}})": "Сброс примерно через {{countdown}} ({{time}})",
     "Resetting soon": "Скоро сбросится",
     "Resets in:": "Сброс через:",
     "Resetting...": "Сброс...",

@@ -4382,7 +4382,7 @@
     "Reset Two-Factor Authentication": "重置 2FA",
     "Reset usage window": "重置用量窗口",
     "Resets at:": "重置於：",
-    "Resets in about {{countdown}}": "約 {{countdown}} 後重置",
+    "Resets in about {{countdown}} ({{time}})": "約 {{countdown}} 後重置（{{time}}）",
     "Resetting soon": "即將重置",
     "Resets in:": "將於以下時間重置：",
     "Resetting...": "重置中...",
