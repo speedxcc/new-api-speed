@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -64,7 +63,16 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		}
 	}
 	c.Abort()
-	logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | %s", userId, message))
+	logger.LogError(c.Request.Context(), common.LogText("user %d | %s", userId, message))
+}
+
+// invalidRequestStatus is the status of a request whose body could not be
+// read or parsed: 413 when the body exceeds MAX_REQUEST_BODY_MB, else 400.
+func invalidRequestStatus(err error) int {
+	if common.IsRequestBodyTooLargeError(err) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
 }
 
 // isClaudeRequest 判断当前请求是否为 Claude/Anthropic 格式（/v1/messages）。
