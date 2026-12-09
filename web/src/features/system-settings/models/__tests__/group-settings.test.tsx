@@ -44,6 +44,7 @@ const defaults = {
   DefaultUseAutoGroup: false,
   GroupSpecialUsableGroup: '{}',
   GroupPassThrough: '{}',
+  GroupUsagePanel: '{}',
 }
 
 const schema = z.object({
@@ -56,6 +57,7 @@ const schema = z.object({
   DefaultUseAutoGroup: z.boolean(),
   GroupSpecialUsableGroup: z.string(),
   GroupPassThrough: z.string(),
+  GroupUsagePanel: z.string(),
 })
 
 function Fixture(props: {

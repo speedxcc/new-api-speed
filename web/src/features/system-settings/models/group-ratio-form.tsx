@@ -340,6 +340,14 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                               toggleGroup(g, checked)
                             }
                           />
+                        </div>
+                      ))}
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )
+              }}
+            />
           </>
         ) : (
           <SettingsForm onSubmit={form.handleSubmit(onSave)}>
