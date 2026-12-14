@@ -7345,6 +7345,7 @@
     "URL to your logo image (optional)": "URL to your logo image (optional)",
     "US dollar (USD)": "US dollar (USD)",
     "Usage": "Usage",
+    "Account usage": "Account usage",
     "Usage and recovery time of channels serving your group": "Usage and recovery time of channels serving your group",
     "Usage · {{price}}": "Usage · {{price}}",
     "Usage at a glance": "Usage at a glance",
@@ -7844,6 +7845,9 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Plugin routes",
-    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on",
+    "Sub2API admin key": "Sub2API admin key",
+    "Sub2API Admin API Key (x-api-key)": "Sub2API Admin API Key (x-api-key)",
+    "Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance.": "Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance."
   }
 }

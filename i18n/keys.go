@@ -46,6 +46,12 @@ const (
 	MsgDistributorQuotaStale              = "distributor.quota_stale"
 	MsgDistributorQuotaUnknown            = "distributor.quota_unknown"
 
+	// Sub2API 账号池无可用账号（ChatGPT 账号 5小时/每周额度场景）
+	MsgSub2APIPoolExhausted   = "sub2api.pool_exhausted"
+	MsgSub2APIPoolUnavailable = "sub2api.pool_unavailable"
+	MsgSub2APIPoolUnknown     = "sub2api.pool_unknown"
+	MsgSub2APIAccountStatus   = "sub2api.account_status"
+
 	MsgQuotaUserInsufficient             = "quota.user_insufficient"
 	MsgQuotaPreConsumeInsufficient       = "quota.pre_consume_insufficient"
 	MsgQuotaSubscriptionInsufficient     = "quota.subscription_insufficient"

@@ -368,7 +368,8 @@ func TestDistributeModelAvailability(t *testing.T) {
 				}{
 					{name: "unknown", group: "default", model: "unknown", status: http.StatusNotFound},
 					{name: "other group only", path: "/v1/messages", group: "default", model: "private-only", status: http.StatusNotFound},
-					{name: "manually disabled", path: "/v1/messages", group: "vip", model: "deepseek-flash", status: http.StatusServiceUnavailable},
+					// fork: Claude 路径对 model_not_found 按 Anthropic 规范映射 503→404
+					{name: "manually disabled", path: "/v1/messages", group: "vip", model: "deepseek-flash", status: http.StatusNotFound},
 					{name: "automatically disabled", group: "default", model: "auto-paused", status: http.StatusServiceUnavailable},
 					{name: "normalized model in later auto group", group: "auto", model: "deepseek-flash@effort:max", status: http.StatusServiceUnavailable},
 					{name: "restricted auto groups", group: "auto", tokenGroups: []string{"default"}, model: "deepseek-flash", status: http.StatusNotFound},
@@ -409,8 +410,13 @@ func TestDistributeModelAvailability(t *testing.T) {
 						router.ServeHTTP(w, req)
 						require.Equal(t, tc.status, w.Code, w.Body.String())
 						if tc.status == http.StatusNotFound {
-							assert.Contains(t, w.Body.String(), `"code":"model_not_found"`)
-							assert.Contains(t, w.Body.String(), "Model "+tc.model+" is not configured for any group available to this request")
+							if tc.path == "/v1/messages" {
+								// fork: Claude 请求按 Anthropic 错误信封输出,无 code 字段
+								assert.Contains(t, w.Body.String(), `"type":"not_found_error"`)
+							} else {
+								assert.Contains(t, w.Body.String(), `"code":"model_not_found"`)
+								assert.Contains(t, w.Body.String(), "Model "+tc.model+" is not configured for any group available to this request")
+							}
 						}
 					})
 				}

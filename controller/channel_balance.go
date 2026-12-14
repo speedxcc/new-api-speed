@@ -216,9 +216,9 @@ func updateBalanceInRun(channel *model.Channel) {
 	if channel.ChannelInfo.IsMultiKey {
 		return // built-in multi-key channels have no balance query
 	}
-	if service.IsZhipuUsageChannel(channel) {
+	if service.IsPlanUsageChannel(channel) {
 		// 智谱套餐渠道没有传统余额概念，改为刷新官方套餐用量
-		refreshZhipuChannelUsage(channel)
+		refreshPlanChannelUsage(channel)
 		return
 	}
 	result, err := withBalanceTimeout(func() (channelBalanceResult, error) {

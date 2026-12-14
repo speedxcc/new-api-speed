@@ -403,7 +403,21 @@ export function isZhipuUsageChannel(
 }
 
 /**
- * 解析渠道 usage_info 中持久化的智谱套餐用量
+ * 判断渠道是否按「套餐用量」展示（而非钱包余额）：
+ * 智谱套餐渠道，或配置了 Sub2API 管理密钥的渠道（账号池逐账号窗口）。
+ */
+export function isPlanUsageChannel(
+  channel: Pick<Channel, 'type' | 'base_url' | 'setting'>
+): boolean {
+  if (isZhipuUsageChannel(channel)) {
+    return true
+  }
+  const settings = parseChannelSettings(channel.setting)
+  return Boolean(settings.sub2api_admin_key?.trim())
+}
+
+/**
+ * 解析渠道 usage_info 中持久化的套餐用量（智谱 / Sub2API 两种来源）
  */
 export function parseZhipuUsageInfo(
   raw: string | null | undefined
@@ -413,7 +427,9 @@ export function parseZhipuUsageInfo(
   }
   try {
     const parsed = JSON.parse(raw) as ZhipuUsageInfo
-    return parsed?.provider === 'zhipu' ? parsed : null
+    return parsed?.provider === 'zhipu' || parsed?.provider === 'sub2api'
+      ? parsed
+      : null
   } catch {
     return null
   }

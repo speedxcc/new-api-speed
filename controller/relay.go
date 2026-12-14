@@ -275,6 +275,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
+		// Sub2API 账号池无可用账号：转成 429 + 各账号额度与恢复时间，不再重试，
+		// 并在开启自动禁用时禁用渠道（其余渠道原样返回）
+		newAPIError = service.HandleSub2APIPoolUnavailable(c, channel.Id, newAPIError)
 		relayInfo.LastError = newAPIError
 
 		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())

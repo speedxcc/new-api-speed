@@ -125,6 +125,8 @@ export interface ChannelSettings {
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
   tls_insecure_skip_verify?: boolean
+  /** Sub2API 管理密钥（x-api-key）；配置后渠道按账号池展示套餐用量 */
+  sub2api_admin_key?: string
 }
 
 export interface ChannelOtherSettings {
@@ -252,7 +254,7 @@ export interface ChannelBalanceResponse {
   raw_response?: string
 }
 
-// 智谱 GLM Coding Plan 官方套餐用量（后端 usage_info 归一化结构）
+// 智谱 GLM Coding Plan / Sub2API 账号池 套餐用量（后端 usage_info 归一化结构）
 export interface ZhipuUsageWindow {
   used_percent: number
   reset_at: number // unix 秒，0 表示未知
@@ -263,12 +265,23 @@ export interface ZhipuMcpMonthly {
   total: number
 }
 
+// 账号池里单个账号的用量（Sub2API 渠道，脱敏）
+export interface ZhipuPlanAccountUsage {
+  label: string
+  status?: string
+  plan_type?: string
+  limit_reached?: boolean
+  five_hour?: ZhipuUsageWindow
+  weekly?: ZhipuUsageWindow
+}
+
 export interface ZhipuUsageInfo {
-  provider: string
+  provider: string // "zhipu" | "sub2api"
   level?: string
   five_hour?: ZhipuUsageWindow
   weekly?: ZhipuUsageWindow
   mcp_monthly?: ZhipuMcpMonthly
+  accounts?: ZhipuPlanAccountUsage[] // 账号池明细，单账号渠道为空
   updated_at: number
 }
 

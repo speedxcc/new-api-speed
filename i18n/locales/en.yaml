@@ -53,6 +53,10 @@ distributor.quota_label_five_hour: "5-hour window"
 distributor.quota_label_weekly: "Weekly window"
 distributor.quota_stale: " (data updated at {{.Time}})"
 distributor.quota_unknown: "quota status unknown"
+sub2api.pool_exhausted: "No available accounts in the Sub2API pool ({{.Original}}); the ChatGPT accounts have used up their quota. Plan usage of each account:"
+sub2api.pool_unavailable: "No available accounts in the Sub2API pool ({{.Original}}). Current plan usage of each account:"
+sub2api.pool_unknown: "No available accounts in the Sub2API pool ({{.Original}}); plan usage is unavailable right now"
+sub2api.account_status: " (account status: {{.Status}})"
 
 # Emails and the name of the token created at registration
 user.default_token_name: "{{.Username}}'s initial token"

@@ -34,14 +34,27 @@ type ZhipuMcpMonthly struct {
 	Total float64 `json:"total"`
 }
 
-// ZhipuUsageInfo 渠道 usage_info 字段的存储结构
+// PlanAccountUsage 是账号池里单个账号的用量（脱敏）。
+// Sub2API 渠道背后是多个 ChatGPT 账号，每个账号各有自己的 5小时/每周窗口。
+type PlanAccountUsage struct {
+	Label        string            `json:"label"`                   // 脱敏名：账号1 / 账号2…（按账号 id 升序）
+	Status       string            `json:"status,omitempty"`        // active / error / inactive
+	PlanType     string            `json:"plan_type,omitempty"`     // 套餐类型（plus / pro…）
+	LimitReached bool              `json:"limit_reached,omitempty"` // 上游标记已达限额
+	FiveHour     *ZhipuUsageWindow `json:"five_hour,omitempty"`
+	Weekly       *ZhipuUsageWindow `json:"weekly,omitempty"`
+}
+
+// ZhipuUsageInfo 渠道 usage_info 字段的存储结构（套餐用量，智谱 / Sub2API 通用）。
+// 账号池渠道（Sub2API）的 FiveHour/Weekly 是池内最优账号的汇总，逐账号明细见 Accounts。
 type ZhipuUsageInfo struct {
-	Provider   string            `json:"provider"` // "zhipu"
-	Level      string            `json:"level,omitempty"`
-	FiveHour   *ZhipuUsageWindow `json:"five_hour,omitempty"`
-	Weekly     *ZhipuUsageWindow `json:"weekly,omitempty"`
-	McpMonthly *ZhipuMcpMonthly  `json:"mcp_monthly,omitempty"`
-	UpdatedAt  int64             `json:"updated_at"`
+	Provider   string             `json:"provider"` // "zhipu" / "sub2api"
+	Level      string             `json:"level,omitempty"`
+	FiveHour   *ZhipuUsageWindow  `json:"five_hour,omitempty"`
+	Weekly     *ZhipuUsageWindow  `json:"weekly,omitempty"`
+	McpMonthly *ZhipuMcpMonthly   `json:"mcp_monthly,omitempty"`
+	Accounts   []PlanAccountUsage `json:"accounts,omitempty"` // 账号池明细，单账号渠道为空
+	UpdatedAt  int64              `json:"updated_at"`
 }
 
 type zhipuQuotaLimitEntry struct {

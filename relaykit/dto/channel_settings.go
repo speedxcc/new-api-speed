@@ -39,6 +39,11 @@ type ChannelSettings struct {
 	// RequestPlugins lists the request plugin instances the channel binds,
 	// by instance id, in run order.
 	RequestPlugins []string `json:"request_plugins,omitempty"`
+	// Sub2APIAdminKey is the admin API key of the Sub2API site the channel
+	// points at (sent as x-api-key). When set, the channel's plan usage is read
+	// from Sub2API's admin API: the 5-hour / weekly Codex windows of its OpenAI
+	// OAuth accounts. It is unrelated to the channel's own relay key.
+	Sub2APIAdminKey string `json:"sub2api_admin_key,omitempty"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,

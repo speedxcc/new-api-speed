@@ -338,6 +338,7 @@ const SENSITIVE_FORM_FIELDS = [
   'force_format',
   'thinking_to_content',
   'proxy',
+  'sub2api_admin_key',
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
@@ -1964,6 +1965,31 @@ export function ChannelMutateDrawer({
           <FormDescription>
             {t(
               'Network proxy for this channel (supports HTTP, HTTPS, SOCKS5, and SOCKS5H)'
+            )}
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
+  const sub2apiAdminKeyFields = (
+    <FormField
+      control={form.control}
+      name='sub2api_admin_key'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Sub2API admin key')}</FormLabel>
+          <FormControl>
+            <Input
+              type='password'
+              placeholder={t('Sub2API Admin API Key (x-api-key)')}
+              {...field}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance.'
             )}
           </FormDescription>
           <FormMessage />
@@ -5076,6 +5102,7 @@ export function ChannelMutateDrawer({
               >
                 {taskPollingFields}
                 {proxyFields}
+                {sub2apiAdminKeyFields}
                 {httpProtocolFields}
                 {httpShardsFields}
                 {tlsInsecureSkipVerifyFields}

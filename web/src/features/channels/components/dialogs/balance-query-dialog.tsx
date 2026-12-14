@@ -41,9 +41,14 @@ import { getCodexUsage, getZhipuUsage, updateChannelBalance } from '../../api'
 import {
   channelsQueryKeys,
   formatUsageCountdown,
-  isZhipuUsageChannel,
+  formatUsagePercent,
+  isPlanUsageChannel,
 } from '../../lib'
-import type { ZhipuUsageInfo, ZhipuUsageWindow } from '../../types'
+import type {
+  ZhipuPlanAccountUsage,
+  ZhipuUsageInfo,
+  ZhipuUsageWindow,
+} from '../../types'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
@@ -75,7 +80,7 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   const [zhipuUsage, setZhipuUsage] = useState<ZhipuUsageInfo | null>(null)
 
   const isCodex = currentRow?.type === 57
-  const isZhipu = currentRow ? isZhipuUsageChannel(currentRow) : false
+  const isZhipu = currentRow ? isPlanUsageChannel(currentRow) : false
 
   const handleQueryCodexUsage = async () => {
     const row = currentRow
@@ -254,6 +259,18 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
               window={zhipuUsage?.weekly}
             />
           </div>
+          {zhipuUsage &&
+            zhipuUsage.accounts &&
+            zhipuUsage.accounts.length > 1 && (
+              <div className='space-y-2'>
+                <div className='text-foreground text-sm font-medium'>
+                  {t('Account usage')}
+                </div>
+                {zhipuUsage.accounts.map((account) => (
+                  <AccountUsageRow key={account.label} account={account} />
+                ))}
+              </div>
+            )}
           {zhipuUsage && zhipuUsage.updated_at > 0 && (
             <div className='text-muted-foreground text-xs'>
               {t('Last updated:')}{' '}
@@ -358,11 +375,68 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   )
 }
 
+// AccountUsageRow 账号池里单个账号的窗口用量行（Sub2API 渠道，名称已脱敏）
+function AccountUsageRow(props: { account: ZhipuPlanAccountUsage }) {
+  const { t } = useTranslation()
+  const { account } = props
+  const statusKey =
+    account.status && account.status !== 'active'
+      ? ` (${account.status})`
+      : ''
+
+  return (
+    <div className='bg-muted/40 rounded-lg border p-2.5'>
+      <div className='mb-1.5 flex items-center justify-between gap-2'>
+        <span className='text-sm font-medium'>
+          {account.label}
+          {statusKey && (
+            <span className='text-muted-foreground ml-1 text-xs'>
+              {statusKey}
+            </span>
+          )}
+        </span>
+        {account.plan_type && (
+          <span className='text-muted-foreground text-xs'>
+            {t('Plan')}: {account.plan_type}
+          </span>
+        )}
+      </div>
+      <div className='text-muted-foreground grid grid-cols-2 gap-2 text-xs'>
+        <span>
+          {t('5-Hour Window')}:{' '}
+          <span className='text-foreground tabular-nums'>
+            {account.five_hour
+              ? formatUsagePercent(account.five_hour.used_percent)
+              : '-'}
+          </span>
+        </span>
+        <span>
+          {t('Weekly Window')}:{' '}
+          <span className='text-foreground tabular-nums'>
+            {account.weekly
+              ? formatUsagePercent(account.weekly.used_percent)
+              : '-'}
+          </span>
+        </span>
+        <span className='col-span-2'>
+          {t('Resets in:')}{' '}
+          <span className='text-foreground tabular-nums'>
+            {account.five_hour?.reset_at
+              ? formatUsageCountdown(account.five_hour.reset_at) || '-'
+              : account.weekly?.reset_at
+                ? formatUsageCountdown(account.weekly.reset_at) || '-'
+                : '-'}
+          </span>
+        </span>
+      </div>
+    </div>
+  )
+}
+
 function ZhipuWindowCard(props: {
   title: string
   window?: ZhipuUsageWindow
-}) {
-  const { t } = useTranslation()
+}) {  const { t } = useTranslation()
   const { window } = props
   const percent =
     window && Number.isFinite(window.used_percent)

@@ -7345,6 +7345,7 @@
     "URL to your logo image (optional)": "URL изображения вашего логотипа (необязательно)",
     "US dollar (USD)": "Доллар США (USD)",
     "Usage": "Использование",
+    "Account usage": "Использование по аккаунтам",
     "Usage and recovery time of channels serving your group": "Использование и время восстановления каналов вашей группы",
     "Usage · {{price}}": "Объём · {{price}}",
     "Usage at a glance": "Краткий обзор использования",
@@ -7844,6 +7845,9 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Маршруты плагина",
-    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}"
+    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}",
+    "Sub2API admin key": "Админ-ключ Sub2API",
+    "Sub2API Admin API Key (x-api-key)": "Админ API-ключ Sub2API (x-api-key)",
+    "Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance.": "Необязательно. Если задано, канал показывает использование тарифа по каждому аккаунту (5-часовые/недельные окна) из админ-API Sub2API вместо баланса кошелька."
   }
 }

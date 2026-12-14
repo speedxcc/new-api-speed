@@ -82,7 +82,7 @@ import {
   getResponseTimeConfig,
   getUsageVariant,
   isMultiKeyChannel,
-  isZhipuUsageChannel,
+  isPlanUsageChannel,
   parseModelsList,
   parseGroupsList,
   parseChannelSettings,
@@ -481,7 +481,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const inferenceStatusLabel =
     channel.type === CHANNEL_TYPE_SGLANG ? t('SGLang status') : t('vLLM status')
 
-  const zhipuUsageChannel = isZhipuUsageChannel(channel)
+  const zhipuUsageChannel = isPlanUsageChannel(channel)
   const zhipuUsage = zhipuUsageChannel
     ? parseZhipuUsageInfo(channel.usage_info)
     : null

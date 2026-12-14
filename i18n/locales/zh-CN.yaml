@@ -54,6 +54,10 @@ distributor.quota_label_five_hour: "5小时窗口"
 distributor.quota_label_weekly: "每周窗口"
 distributor.quota_stale: "（数据更新于 {{.Time}}）"
 distributor.quota_unknown: "额度状态未知"
+sub2api.pool_exhausted: "Sub2API 账号池无可用账号（{{.Original}}），账号额度均已用完，各账号套餐额度状态如下"
+sub2api.pool_unavailable: "Sub2API 账号池暂无可用账号（{{.Original}}），各账号当前额度状态如下"
+sub2api.pool_unknown: "Sub2API 账号池暂无可用账号（{{.Original}}），额度状态暂无法获取"
+sub2api.account_status: "（账号状态：{{.Status}}）"
 
 # Emails and the name of the token created at registration
 user.default_token_name: "{{.Username}}的初始令牌"

@@ -749,9 +749,9 @@ func UpdateChannelBalance(c *gin.Context) {
 		common.ApiErrorT(c, "Multi-key channels do not support balance queries")
 		return
 	}
-	if service.IsZhipuUsageChannel(channel) {
+	if service.IsPlanUsageChannel(channel) {
 		// 智谱套餐渠道没有传统余额概念，改为查询官方套餐用量
-		usage, err := fetchZhipuUsageForChannel(c, channel)
+		usage, err := fetchPlanUsageForChannel(c, channel)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 			return

@@ -126,20 +126,55 @@ function ChannelUsageRow(props: { channel: GroupChannelUsageItem }) {
           {t('Quota status unknown')}
         </p>
       ) : (
-        <div className='mt-3 grid gap-3 sm:grid-cols-2'>
-          {channel.usage.five_hour && (
-            <UsageWindowCard
-              label={t('5-hour window')}
-              window={channel.usage.five_hour}
-            />
+        <>
+          <div className='mt-3 grid gap-3 sm:grid-cols-2'>
+            {channel.usage.five_hour && (
+              <UsageWindowCard
+                label={t('5-hour window')}
+                window={channel.usage.five_hour}
+              />
+            )}
+            {channel.usage.weekly && (
+              <UsageWindowCard
+                label={t('Weekly window')}
+                window={channel.usage.weekly}
+              />
+            )}
+          </div>
+          {channel.usage.accounts && channel.usage.accounts.length > 1 && (
+            <div className='mt-3 space-y-2'>
+              {channel.usage.accounts.map((account) => (
+                <div
+                  key={account.label}
+                  className='bg-background/60 text-muted-foreground rounded-lg border px-2.5 py-2 text-xs'
+                >
+                  <span className='text-foreground font-medium'>
+                    {account.label}
+                  </span>
+                  {account.status && account.status !== 'active' && (
+                    <span className='ml-1'>({account.status})</span>
+                  )}
+                  <span className='tabular-nums'>
+                    {account.five_hour && (
+                      <>
+                        {' · '}
+                        {t('5-hour window')}{' '}
+                        {formatUsagePercent(account.five_hour.used_percent)}
+                      </>
+                    )}
+                    {account.weekly && (
+                      <>
+                        {' · '}
+                        {t('Weekly window')}{' '}
+                        {formatUsagePercent(account.weekly.used_percent)}
+                      </>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
-          {channel.usage.weekly && (
-            <UsageWindowCard
-              label={t('Weekly window')}
-              window={channel.usage.weekly}
-            />
-          )}
-        </div>
+        </>
       )}
     </div>
   )
