@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -37,6 +38,12 @@ func TestParseSub2APIAccountPage(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid admin api key")
 
+	// 真实 Sub2API 管理密钥鉴权错误是字符串业务码
+	_, err = ParseSub2APIAccountPage([]byte(`{"code":"FORBIDDEN","message":"管理密钥未获此操作权限"}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FORBIDDEN")
+	assert.Contains(t, err.Error(), "管理密钥未获此操作权限")
+
 	_, err = ParseSub2APIAccountPage([]byte(`<html>bad gateway</html>`))
 	require.Error(t, err)
 }
@@ -62,6 +69,20 @@ func TestParseSub2APIQuota(t *testing.T) {
 
 	_, err = ParseSub2APIQuota([]byte(`{"code":502,"message":"upstream returned 500","data":null}`), now)
 	require.Error(t, err)
+
+	_, err = ParseSub2APIQuota([]byte(`{"code":"INVALID_ADMIN_KEY","message":"Invalid admin API key"}`), now)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Invalid admin API key")
+}
+
+// sub2apiCodeText：数值 0 / 字符串 "0" / 缺失视为成功，其余为业务错误码。
+func TestSub2APICodeText(t *testing.T) {
+	assert.Empty(t, sub2apiCodeText(nil))
+	assert.Empty(t, sub2apiCodeText(json.RawMessage(`null`)))
+	assert.Empty(t, sub2apiCodeText(json.RawMessage(`0`)))
+	assert.Empty(t, sub2apiCodeText(json.RawMessage(`"0"`)))
+	assert.Equal(t, "401", sub2apiCodeText(json.RawMessage(`401`)))
+	assert.Equal(t, "FORBIDDEN", sub2apiCodeText(json.RawMessage(`"FORBIDDEN"`)))
 }
 
 // ParseSub2APIQuota 的 reset_at 兼容毫秒时间戳；返回顺序颠倒时仍按窗口长度归类。

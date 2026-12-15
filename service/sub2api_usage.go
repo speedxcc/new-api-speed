@@ -66,10 +66,25 @@ func Sub2APISiteBase(baseURL string) string {
 	return base
 }
 
+// sub2apiEnvelope 的 code 兼容两种形式：业务响应是数值（成功为 0），
+// 管理密钥鉴权错误（middleware）是字符串（如 "FORBIDDEN"、"INVALID_ADMIN_KEY"）。
 type sub2apiEnvelope struct {
-	Code    int             `json:"code"`
+	Code    json.RawMessage `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data"`
+}
+
+// sub2apiCodeText 返回信封业务码文本；成功（数值 0 / "0" / 缺失）返回空串。
+func sub2apiCodeText(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	s = strings.Trim(s, `"`)
+	if s == "0" {
+		return ""
+	}
+	return s
 }
 
 // sub2apiGetRaw 调用 Sub2API 管理接口并返回原始响应体。非 2xx 或业务码非 0 时报错，
@@ -95,15 +110,19 @@ func sub2apiGetRaw(ctx context.Context, client *http.Client, rawURL, adminKey st
 	// 非 JSON 响应（如网关错误页）按 HTTP 状态码报错
 	var env sub2apiEnvelope
 	_ = json.Unmarshal(body, &env)
+	codeText := sub2apiCodeText(env.Code)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(env.Message)
+		if codeText != "" && !strings.Contains(msg, codeText) {
+			msg = strings.TrimSpace(codeText + " " + msg)
+		}
 		if msg == "" {
 			msg = resp.Status
 		}
 		return nil, fmt.Errorf("Sub2API 接口返回错误: %d %s", resp.StatusCode, msg)
 	}
-	if env.Code != 0 {
-		return nil, fmt.Errorf("Sub2API 接口返回错误: %d %s", env.Code, strings.TrimSpace(env.Message))
+	if codeText != "" {
+		return nil, fmt.Errorf("Sub2API 接口返回错误: %s %s", codeText, strings.TrimSpace(env.Message))
 	}
 	return body, nil
 }
@@ -121,8 +140,8 @@ func ParseSub2APIAccountPage(body []byte) (sub2apiAccountPage, error) {
 	if err := json.Unmarshal(body, &env); err != nil {
 		return sub2apiAccountPage{}, fmt.Errorf("解析 Sub2API 账号列表失败: %w", err)
 	}
-	if env.Code != 0 {
-		return sub2apiAccountPage{}, fmt.Errorf("Sub2API 账号列表查询失败: %s", strings.TrimSpace(env.Message))
+	if code := sub2apiCodeText(env.Code); code != "" {
+		return sub2apiAccountPage{}, fmt.Errorf("Sub2API 账号列表查询失败: %s %s", code, strings.TrimSpace(env.Message))
 	}
 	var page struct {
 		Items []struct {
@@ -222,8 +241,8 @@ func ParseSub2APIQuota(body []byte, now time.Time) (PlanAccountUsage, error) {
 	if err := json.Unmarshal(body, &env); err != nil {
 		return PlanAccountUsage{}, fmt.Errorf("解析 Sub2API 额度响应失败: %w", err)
 	}
-	if env.Code != 0 {
-		return PlanAccountUsage{}, fmt.Errorf("Sub2API 额度查询失败: %s", strings.TrimSpace(env.Message))
+	if code := sub2apiCodeText(env.Code); code != "" {
+		return PlanAccountUsage{}, fmt.Errorf("Sub2API 额度查询失败: %s %s", code, strings.TrimSpace(env.Message))
 	}
 	var quota sub2apiQuota
 	if err := json.Unmarshal(env.Data, &quota); err != nil {
