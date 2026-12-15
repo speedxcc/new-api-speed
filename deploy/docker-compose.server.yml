@@ -1,0 +1,50 @@
+# ============================================================================
+# 服务器部署编排:new-api(GHCR 镜像)+ Watchtower 自动更新
+#
+# 用法(服务器上):
+#   mkdir -p /opt/new-api && cd /opt/new-api
+#   # 放入本文件,按需改端口/数据库,然后:
+#   docker compose -f docker-compose.server.yml up -d
+#
+# 镜像私有时(GHCR package 未设 public):先 docker login ghcr.io,
+#   并取消 watchtower 的 config.json 挂载注释。
+# ============================================================================
+services:
+  new-api:
+    image: ghcr.io/speedxcc/new-api-speed:latest
+    container_name: new-api
+    restart: always
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      # 默认 sqlite(/data);用外部数据库时取消注释:
+      # - SQL_DSN=root:password@tcp(mysql:3306)/new-api
+    labels:
+      # 只允许 watchtower 更新带此标签的容器
+      - com.centurylinklabs.watchtower.enable=true
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: watchtower
+    restart: always
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 镜像私有时需要登录凭据(先在宿主机 docker login ghcr.io):
+      # - /root/.docker/config.json:/config.json:ro
+    environment:
+      # 每 5 分钟检查一次 GHCR 是否有新 :latest
+      - WATCHTOWER_POLL_INTERVAL=300
+      # 更新后清理旧镜像层,防磁盘膨胀
+      - WATCHTOWER_CLEANUP=true
+      # 只更新带 watchtower.enable=true 标签的容器
+      - WATCHTOWER_LABEL_ENABLE=true
+      # 逐个重启而不是全停再启
+      - WATCHTOWER_ROLLING_RESTART=true
+      # 时区(日志时间戳)
+      - TZ=Asia/Shanghai
+      # 通知示例(Telegram,可选):
+      # - WATCHTOWER_NOTIFICATIONS=shoutrrr
+      # - WATCHTOWER_NOTIFICATION_URL=telegram://<token>@telegram?chats=@<chat_id>

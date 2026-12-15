@@ -1,15 +1,22 @@
 # ===========================================================================
-# 手动触发：构建 new-api Docker 镜像并推送到 ghcr.io
+# 构建 new-api Docker 镜像并推送到 ghcr.io
 #
-# 使用方法：
-#   1. 在 GitHub 仓库页面 → Actions → "Release Docker Image (GHCR)" → Run workflow
-#   2. 填入版本标签（如 v1.0.0），留空则只更新 latest
-#   3. 构建完成后，到仓库 Packages 页面把镜像设为 public（首次需要）
-#   4. VPS 上 docker pull ghcr.io/speedxcc/new-api-speed:latest 更新
+# 触发方式：
+#   1. 自动：push 到 main 分支（上游同步流水线合入 main 后自动构建）
+#      → 先跑全量测试（tests job），通过后才构建镜像
+#      → 推送 :latest 和 :sha-<短哈希>（回滚用）
+#   2. 手动：Actions → "Release Docker Image (GHCR)" → Run workflow
+#      → 可填版本标签（如 v1.0.0），产出 :<版本标签> + :latest + :sha-<短哈希>
+#
+# 首次使用：到仓库 Packages 页面把镜像设为 public（或服务器 docker login ghcr.io）
+# 服务器更新：watchtower 自动拉取（见 deploy/README.md），或手动
+#   docker pull ghcr.io/speedxcc/new-api-speed:latest && docker compose up -d
 # ===========================================================================
 name: Release Docker Image (GHCR)
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version_tag:
@@ -23,7 +30,12 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  tests:
+    name: Full tests (gate)
+    uses: ./.github/workflows/fork-reusable-tests.yml
+
   build-and-push:
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -53,14 +65,19 @@ jobs:
           IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
           IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           INPUT_TAG="${{ github.event.inputs.version_tag }}"
+          SHA_TAG="${IMAGE}:sha-$(echo '${{ github.sha }}' | cut -c1-7)"
           if [ -n "$INPUT_TAG" ]; then
             echo "tags<<EOF" >> $GITHUB_OUTPUT
             echo "${IMAGE}:${INPUT_TAG}" >> $GITHUB_OUTPUT
             echo "${IMAGE}:latest" >> $GITHUB_OUTPUT
+            echo "${SHA_TAG}" >> $GITHUB_OUTPUT
             echo "EOF" >> $GITHUB_OUTPUT
             echo "version=${INPUT_TAG}" >> $GITHUB_OUTPUT
           else
-            echo "tags=${IMAGE}:latest" >> $GITHUB_OUTPUT
+            echo "tags<<EOF" >> $GITHUB_OUTPUT
+            echo "${IMAGE}:latest" >> $GITHUB_OUTPUT
+            echo "${SHA_TAG}" >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
             echo "version=latest" >> $GITHUB_OUTPUT
           fi
 

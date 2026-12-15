@@ -1,0 +1,23 @@
+# ===========================================================================
+# fork 专属:上游合并分支的 push 测试(merge-upstream-*)
+#
+# main 分支的「测试→构建镜像」链路在 release-ghcr.yml 里(测试 gating 构建),
+# 本工作流只覆盖合并分支的远端复测。
+# ===========================================================================
+name: Fork Push CI
+
+on:
+  push:
+    branches: ['merge-upstream-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Full tests
+    uses: ./.github/workflows/fork-reusable-tests.yml
