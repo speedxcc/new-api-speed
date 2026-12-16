@@ -161,17 +161,41 @@ func TestFormatPlanQuotaLine(t *testing.T) {
 	assert.Equal(t, "渠道2：额度状态未知", unknown[0])
 }
 
-// IsSub2APIPoolUnavailableError：只认 429/503 上的账号池无可用账号 / 用量达限。
+// IsSub2APIPoolUnavailableError：认 429/503 上的账号池无可用账号 / 额度耗尽，
+// 覆盖真实 Sub2API 的全部耗尽形态，并排除 RPM / 网关队列满等瞬时限流。
 func TestIsSub2APIPoolUnavailableError(t *testing.T) {
 	poolErr := func(status int, message, errType string) *types.NewAPIError {
 		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: errType}, status)
 	}
-	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(503, "No available accounts", "api_error")))
-	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "The usage limit has been reached", "usage_limit_reached")))
+	// 真实 Sub2API 耗尽形态（源码 gateway_handler.go / billing_error_details）
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(503, "No available accounts", "api_error")), "账号池空")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(503, "No available accounts: all candidates rejected by group profit control", "api_error")), "带原因的账号池空")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "All available accounts are currently rate-limited. Please retry later.", "rate_limit_error")), "全账号限流(responses 路径)")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "Upstream rate limit exceeded, please retry later", "rate_limit_error")), "上游限流汇总(chat 路径)")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "api key 5小时限额已用完", "rate_limit_error")), "API Key 限额(中文)")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "Daily usage quota exhausted for this platform.", "rate_limit_error")), "用户平台额度耗尽")
+	assert.True(t, IsSub2APIPoolUnavailableError(poolErr(429, "The usage limit has been reached", "usage_limit_reached")), "旧版/上游透传")
+	// code 字段命中(rate_limit_exceeded)
+	assert.True(t, IsSub2APIPoolUnavailableError(types.WithOpenAIError(types.OpenAIError{Message: "限流", Type: "rate_limit_error", Code: "rate_limit_exceeded"}, 429)), "code=rate_limit_exceeded")
+
+	// 瞬时限流:不该停用渠道、不该出额度卡片
+	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(429, "Too many pending requests, please retry later", "rate_limit_error")), "网关队列满")
+	assert.False(t, IsSub2APIPoolUnavailableError(types.WithOpenAIError(types.OpenAIError{Message: "限流", Type: "rate_limit_error", Code: "gateway_queue_full"}, 429)), "code=gateway_queue_full")
+	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(429, "group requests-per-minute limit exceeded", "rate_limit_error")), "分组 RPM")
+	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(429, "user requests-per-minute limit exceeded", "rate_limit_error")), "用户 RPM")
+
+	// 其他不相关错误
 	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(503, "upstream connect error", "api_error")))
 	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(500, "No available accounts", "api_error")))
 	assert.False(t, IsSub2APIPoolUnavailableError(poolErr(400, "usage limit is invalid", "invalid_request_error")))
 	assert.False(t, IsSub2APIPoolUnavailableError(nil))
+
+	// Claude 形态(/v1/messages):type=rate_limit_error 也认,瞬时消息仍排除
+	claudeErr := func(status int, message, errType string) *types.NewAPIError {
+		return types.WithClaudeError(types.ClaudeError{Type: errType, Message: message}, status)
+	}
+	assert.True(t, IsSub2APIPoolUnavailableError(claudeErr(429, "Upstream rate limit exceeded, please retry later", "rate_limit_error")), "Claude 上游限流")
+	assert.False(t, IsSub2APIPoolUnavailableError(claudeErr(429, "Too many pending requests, please retry later", "rate_limit_error")), "Claude 队列满")
 }
 
 // IsSub2APIQuotaChannel：只有配置了 Sub2API 管理密钥的渠道才按账号池读取用量。

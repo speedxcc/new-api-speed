@@ -385,9 +385,17 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-// IsSub2APIPoolUnavailableError 判断上游错误是否为 Sub2API「账号池无可用账号」。
-// 当前版本返回 503 api_error "No available accounts"，旧版本可能是
-// 429 usage_limit_reached。只看 429/503，避免误伤其他上游错误。
+// IsSub2APIPoolUnavailableError 判断上游错误是否为 Sub2API「账号池无可用账号/额度耗尽」。
+// 真实 Sub2API 的形态（gateway_handler / billing_error_details）：
+//   - 503 api_error       "No available accounts[: 原因]"
+//   - 429 rate_limit_error "All available accounts are currently rate-limited. Please retry later."
+//   - 429 rate_limit_error "Upstream rate limit exceeded, please retry later"
+//   - 429 rate_limit_exceeded "api key 5小时限额已用完" 等 API Key 限额
+//   - 429 rate_limit_exceeded "Daily usage quota exhausted for this platform."
+//   - 旧版本/上游透传 429 usage_limit_reached
+// 瞬时类（不该停用渠道、不该出额度卡片）一律排除：
+// RPM 限流（group/user requests-per-minute）与网关队列/并发满
+// （"Too many pending requests"，code= gateway_queue_full）。
 func IsSub2APIPoolUnavailableError(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
@@ -395,20 +403,37 @@ func IsSub2APIPoolUnavailableError(err *types.NewAPIError) bool {
 	if err.StatusCode != http.StatusTooManyRequests && err.StatusCode != http.StatusServiceUnavailable {
 		return false
 	}
+	// 上游 message/type/code 拼进匹配文本：NewAPIError.Error() 不一定带全上游消息
 	msg := strings.ToLower(err.Error())
-	for _, keyword := range []string{"no available account", "usage_limit_reached", "usage limit"} {
+	var codeText string
+	switch relayErr := err.RelayError.(type) {
+	case types.OpenAIError:
+		msg += " " + strings.ToLower(relayErr.Message) + " " + strings.ToLower(relayErr.Type)
+		codeText = strings.ToLower(fmt.Sprintf("%v", relayErr.Code))
+		msg += " " + codeText
+	case types.ClaudeError:
+		msg += " " + strings.ToLower(relayErr.Message) + " " + strings.ToLower(relayErr.Type)
+		codeText = strings.ToLower(relayErr.Type)
+	}
+	for _, transient := range []string{"too many pending requests", "per-minute", "rpm ", "rpm_", "gateway_queue_full"} {
+		if strings.Contains(msg, transient) {
+			return false
+		}
+	}
+	for _, keyword := range []string{
+		"no available account",                              // 账号池空（503）
+		"all available accounts are currently rate-limited", // 全账号限流（responses 路径）
+		"upstream rate limit exceeded",                      // 上游限流汇总（chat 路径）
+		"usage_limit_reached",                               // 旧版/上游透传
+		"usage limit",                                       // 同上的宽松变体
+		"quota exhausted",                                   // 用户平台日/周额度耗尽
+		"限额已用完",                                             // API Key 5h/1d/7d 限额（中文消息）
+	} {
 		if strings.Contains(msg, keyword) {
 			return true
 		}
 	}
-	switch relayErr := err.RelayError.(type) {
-	case types.OpenAIError:
-		code := strings.ToLower(fmt.Sprintf("%v", relayErr.Code))
-		return strings.Contains(code, "usage_limit")
-	case types.ClaudeError:
-		return strings.Contains(strings.ToLower(relayErr.Type), "usage_limit")
-	}
-	return false
+	return strings.Contains(codeText, "usage_limit") || strings.Contains(codeText, "rate_limit_exceeded")
 }
 
 // RefreshSub2APIUsageLive 通过 Sub2API 管理接口拉取账号池里全部 OpenAI OAuth 账号的
