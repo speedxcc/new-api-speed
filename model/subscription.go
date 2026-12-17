@@ -889,6 +889,34 @@ func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 	return buildSubscriptionSummaries(subs), nil
 }
 
+// GetUserActiveBindGroups 返回用户活跃订阅绑定的分组（去重、非空），
+// 按最早到期时间升序——与 PreConsumeUserSubscription 的扣费顺序一致。
+// 套餐未绑定分组（bind_group 为空，兼容所有分组的旧语义）不产生条目。
+func GetUserActiveBindGroups(userId int) ([]string, error) {
+	if userId <= 0 {
+		return nil, errors.New("invalid userId")
+	}
+	now := common.GetTimestamp()
+	var rows []struct {
+		BindGroup string
+		MinEnd    int64 `gorm:"column:min_end"`
+	}
+	err := DB.Model(&UserSubscription{}).
+		Select("bind_group, MIN(end_time) AS min_end").
+		Where("user_id = ? AND status = ? AND end_time > ? AND bind_group <> ''", userId, "active", now).
+		Group("bind_group").
+		Order("min_end asc").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	groups := make([]string, 0, len(rows))
+	for _, r := range rows {
+		groups = append(groups, r.BindGroup)
+	}
+	return groups, nil
+}
+
 // HasActiveUserSubscription returns whether the user has any active subscription.
 // This is a lightweight existence check to avoid heavy pre-consume transactions.
 func HasActiveUserSubscription(userId int) (bool, error) {

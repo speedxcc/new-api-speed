@@ -38,11 +38,13 @@ import {
   getUsageVariant,
 } from '@/features/channels/lib/channel-utils'
 import type { ZhipuUsageWindow } from '@/features/channels/types'
+import type { GroupChannelUsageGroup } from '@/features/dashboard/types'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 
-// 用户概览的分组渠道套餐额度面板：展示当前用户分组下所有智谱套餐渠道的
-// 已用/剩余额度与恢复时间（渠道名脱敏）。管理员未对该分组开启时不渲染。
+// 用户概览的分组渠道套餐额度面板：展示用户可见各分组（用户自身分组 + 订阅
+// 套餐绑定的分组）下所有套餐渠道的已用/剩余额度与恢复时间（渠道名脱敏），
+// 每个分组一张卡。管理员未对某分组开启时该分组不渲染。
 export function QuotaUsagePanel() {
   const { t } = useTranslation()
 
@@ -54,9 +56,17 @@ export function QuotaUsagePanel() {
   })
 
   const data = usageQuery.data?.data
-  if (!data?.visible || !data.channels?.length) {
+  if (!data?.visible) {
     return null
   }
+  // 优先用按分组卡片（用户分组 + 订阅绑定的分组），旧结构回退单分组
+  const groups: GroupChannelUsageGroup[] = data.groups?.length
+    ? data.groups
+    : [{ group: data.group, channels: data.channels }]
+  if (!groups.some((g) => g.channels?.length)) {
+    return null
+  }
+  const showGroupTitle = groups.length > 1
 
   return (
     <PanelWrapper
@@ -73,12 +83,42 @@ export function QuotaUsagePanel() {
       )}
       loading={usageQuery.isLoading}
     >
-      <div className='grid gap-3'>
-        {data.channels.map((channel) => (
-          <ChannelUsageRow key={channel.label} channel={channel} />
+      <div className='grid gap-4'>
+        {groups.map((group) => (
+          <GroupUsageSection
+            key={group.group}
+            group={group}
+            showTitle={showGroupTitle}
+          />
         ))}
       </div>
     </PanelWrapper>
+  )
+}
+
+// GroupUsageSection 单个分组的额度卡片：多分组时带分组标题（备注名优先），
+// 单分组时与原面板一致不显示标题。
+function GroupUsageSection(props: {
+  group: GroupChannelUsageGroup
+  showTitle: boolean
+}) {
+  const { group, showTitle } = props
+  if (!group.channels?.length) {
+    return null
+  }
+  const title = group.label?.trim() || group.group
+  return (
+    <section className='grid gap-3'>
+      {showTitle && (
+        <div className='text-muted-foreground flex items-center gap-2 text-xs font-medium'>
+          <span className='bg-muted inline-block h-1 w-6 rounded-full' />
+          {title}
+        </div>
+      )}
+      {group.channels.map((channel) => (
+        <ChannelUsageRow key={`${group.group}-${channel.label}`} channel={channel} />
+      ))}
+    </section>
   )
 }
 

@@ -296,8 +296,16 @@ export interface GroupChannelUsageItem {
   stale: boolean // true=实时刷新失败，usage 是缓存数据
 }
 
+// 单个分组的额度卡片：分组名 + 备注 + 该分组下的渠道额度
+export interface GroupChannelUsageGroup {
+  group: string
+  label?: string // 分组备注名（UserUsableGroups 配置），无则显示 group
+  channels: GroupChannelUsageItem[]
+}
+
 export interface GroupChannelUsageData {
   visible: boolean
-  group: string
-  channels: GroupChannelUsageItem[]
+  group: string // 用户自身分组
+  channels: GroupChannelUsageItem[] // 兼容旧结构：首个可见分组的渠道
+  groups?: GroupChannelUsageGroup[] // 各分组卡片（用户分组 + 订阅绑定的分组）
 }
