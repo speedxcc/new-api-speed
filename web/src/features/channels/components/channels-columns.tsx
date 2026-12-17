@@ -657,12 +657,13 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     )
   }
 
-  // 智谱套餐渠道：已有窗口数据时用 5小时/7天 用量徽章替代「剩余」徽章
+  // 智谱套餐渠道：已有窗口数据时用 5小时/7天 用量徽章替代「剩余」徽章。
+  // 任一窗口存在即显示（Pro 类套餐只有每周窗口，没有 5 小时窗口）
   const showZhipuWindowBadges =
     zhipuUsageChannel &&
     sensitiveVisible &&
     !isUpdating &&
-    zhipuFiveHour !== undefined
+    (zhipuFiveHour !== undefined || zhipuWeekly !== undefined)
 
   return (
     <TooltipProvider>

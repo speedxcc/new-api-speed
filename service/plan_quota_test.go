@@ -113,6 +113,27 @@ func TestPlanUsageExhausted(t *testing.T) {
 	}}))
 }
 
+// modelFamily：模型家族前缀，供额度消息的同家族回退匹配。
+func TestModelFamily(t *testing.T) {
+	assert.Equal(t, "glm", modelFamily("glm-5.3[1m]"))
+	assert.Equal(t, "glm", modelFamily("GLM-5.4"))
+	assert.Equal(t, "gpt", modelFamily("gpt-4o"))
+	assert.Equal(t, "gpt", modelFamily("openrouter/gpt-4o-mini"), "去命名空间路径")
+	assert.Equal(t, "deepseek", modelFamily("deepseek"), "无 - 时取整段")
+	assert.Empty(t, modelFamily("  "))
+	assert.Equal(t, "m", modelFamily("m-1"), "单字符家族")
+}
+
+// planQuotaModelNames：错误消息里的模型名匹配候选——原始名在前，
+// 客户端带 [1m] 等上下文后缀请求时回退到基名（Claude Code 的 glm-5.3[1m]）。
+func TestPlanQuotaModelNames(t *testing.T) {
+	assert.Equal(t, []string{"glm-5.3"}, planQuotaModelNames("glm-5.3"), "基名无候选")
+	assert.Equal(t, []string{"glm-5.3[1m]", "glm-5.3"}, planQuotaModelNames("glm-5.3[1m]"), "[1m] 后缀回退基名")
+	assert.Equal(t, []string{"claude-x[64k]", "claude-x"}, planQuotaModelNames("claude-x[64k]"))
+	assert.Equal(t, []string{"[1m]"}, planQuotaModelNames("[1m]"), "纯后缀不再剥离")
+	assert.Equal(t, []string{"a[1m][2m]", "a[1m]"}, planQuotaModelNames("a[1m][2m]"), "只剥末尾一段")
+}
+
 // FormatPlanQuotaCountdown：重置时间倒计时的人性化格式。
 func TestFormatPlanQuotaCountdown(t *testing.T) {
 	now := time.Now()

@@ -9,6 +9,8 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,6 +25,7 @@ const quotaStatusTimeout = 8 * time.Second
 
 // quotaStatusMessage 若分组+模型下存在"自动禁用且额度已用满"的套餐渠道，
 // 返回带各渠道额度状态与恢复时间的完整错误消息；否则返回空串（沿用原消息）。
+// 与用户概览的额度面板同一开关：管理员未对该分组开启"分组额度面板"时不附加。
 func quotaStatusMessage(c *gin.Context, group, modelName string) string {
 	// auto 分组无法直接对应渠道，退回用户自身分组
 	if group == "" || group == "auto" {
@@ -30,6 +33,9 @@ func quotaStatusMessage(c *gin.Context, group, modelName string) string {
 		if group == "" || group == "auto" {
 			return ""
 		}
+	}
+	if !setting.IsGroupUsagePanelEnabled(group) {
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), quotaStatusTimeout)
 	defer cancel()
