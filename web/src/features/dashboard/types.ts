@@ -220,6 +220,15 @@ export interface UserChartsFilters {
   timeGranularity: TimeGranularity
   selectedRange: number
   topUserLimit: number
+  // 模型/分组筛选（空串=不过滤），只统计对应维度的用量
+  modelName: string
+  useGroup: string
+}
+
+// 用户统计筛选的可选项：时间范围内出现过的模型与分组
+export interface UserStatFilterOptions {
+  models: string[]
+  groups: string[]
 }
 
 // ============================================================================

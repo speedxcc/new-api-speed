@@ -24,6 +24,7 @@ import type {
   QuotaDataItem,
   TokenUsageStats,
   UptimeGroupResult,
+  UserStatFilterOptions,
 } from './types'
 
 // ============================================================================
@@ -78,11 +79,26 @@ export async function getTokenUsageStats(
 export async function getUserQuotaDataByUsers(params: {
   start_timestamp: number
   end_timestamp: number
+  model_name?: string
+  use_group?: string
 }) {
   const res = await api.get<{ success: boolean; data: QuotaDataItem[] }>(
     '/api/data/users',
     { params }
   )
+  return res.data
+}
+
+// 用户统计筛选的可选项：时间范围内出现过的模型与分组
+export async function getUserStatFilterOptions(params: {
+  start_timestamp: number
+  end_timestamp: number
+}) {
+  const res = await api.get<{
+    success: boolean
+    data?: UserStatFilterOptions
+    message?: string
+  }>('/api/data/users/filter-options', { params })
   return res.data
 }
 

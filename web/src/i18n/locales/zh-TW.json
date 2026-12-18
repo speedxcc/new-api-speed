@@ -2987,7 +2987,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相關項目",
     "footer.defaultCopyright": "版權所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
+    "footer.newapi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
     "For a stronger password": "讓密碼更強",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "進階自訂渠道僅對 /v1/responses 且不做協定轉換的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "對於 2025 年 5 月 10 日之後新增的渠道，在部署時無需從模型名稱中移除 \".\"",
@@ -7848,6 +7848,8 @@
     "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}",
     "Sub2API admin key": "Sub2API 管理金鑰",
     "Sub2API Admin API Key (x-api-key)": "Sub2API 管理 API Key（x-api-key）",
-    "Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance.": "選填。填寫後該管道按帳號池顯示套餐用量（5小時/每週窗口），不再顯示錢包餘額。"
+    "Optional. When set, this channel shows per-account plan usage (5-hour / weekly windows) from the Sub2API admin API instead of a wallet balance.": "選填。填寫後該管道按帳號池顯示套餐用量（5小時/每週窗口），不再顯示錢包餘額。",
+    "Filter by model": "按模型篩選",
+    "All groups": "所有分組"
   }
 }

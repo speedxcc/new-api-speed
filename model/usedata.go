@@ -170,14 +170,51 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 	return quotaDatas, err
 }
 
-func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
+// GetQuotaDataGroupByUser 按用户聚合额度数据；modelName/useGroup 非空时
+// 只统计对应模型/分组的数据（两列均有索引）。
+func GetQuotaDataGroupByUser(startTime int64, endTime int64, modelName string, useGroup string) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
-	err = DB.Table("quota_data").
+	query := DB.Table("quota_data").
 		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
-		Where("created_at >= ? and created_at <= ?", startTime, endTime).
-		Group("username, created_at").
+		Where("created_at >= ? and created_at <= ?", startTime, endTime)
+	if modelName != "" {
+		query = query.Where("model_name = ?", modelName)
+	}
+	if useGroup != "" {
+		query = query.Where("use_group = ?", useGroup)
+	}
+	err = query.Group("username, created_at").
 		Find(&quotaDatas).Error
 	return quotaDatas, err
+}
+
+// QuotaDataFilterOptions 用户统计筛选的可选项：时间范围内出现过的模型与分组。
+type QuotaDataFilterOptions struct {
+	Models []string `json:"models"`
+	Groups []string `json:"groups"`
+}
+
+// GetQuotaDataFilterOptions 返回时间范围内 quota_data 里出现过的模型/分组
+// 去重列表（升序），供用户统计的筛选下拉使用。
+func GetQuotaDataFilterOptions(startTime int64, endTime int64) (*QuotaDataFilterOptions, error) {
+	opts := &QuotaDataFilterOptions{Models: []string{}, Groups: []string{}}
+	if err := DB.Table("quota_data").
+		Where("created_at >= ? and created_at <= ?", startTime, endTime).
+		Where("model_name <> ''").
+		Distinct("model_name").
+		Order("model_name").
+		Pluck("model_name", &opts.Models).Error; err != nil {
+		return nil, err
+	}
+	if err := DB.Table("quota_data").
+		Where("created_at >= ? and created_at <= ?", startTime, endTime).
+		Where("use_group <> ''").
+		Distinct("use_group").
+		Order("use_group").
+		Pluck("use_group", &opts.Groups).Error; err != nil {
+		return nil, err
+	}
+	return opts, nil
 }
 
 func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaData []*QuotaData, err error) {

@@ -363,6 +363,7 @@ func SetApiRouter(router *gin.Engine) {
 		dataRoute.GET("/perf-metrics/summary", middleware.DisableCache(), middleware.AdminAuth(), controller.GetDashboardPerfMetricsSummary)
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)
 		dataRoute.GET("/users", middleware.AdminAuth(), controller.GetQuotaDatesByUser)
+		dataRoute.GET("/users/filter-options", middleware.AdminAuth(), controller.GetUserStatFilterOptions)
 		dataRoute.GET("/self", middleware.UserAuth(), controller.GetUserQuotaDates)
 		dataRoute.GET("/token-stats", middleware.AdminAuth(), controller.GetTokenUsageStats)
 		dataRoute.GET("/token-stats/self", middleware.UserAuth(), controller.GetUserTokenUsageStats)

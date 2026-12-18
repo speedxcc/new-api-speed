@@ -23,10 +23,14 @@ import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge } from '@/components/ui/icon-badge'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTheme } from '@/context/theme-provider'
-import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
+import {
+  getUserQuotaDataByUsers,
+  getUserStatFilterOptions,
+} from '@/features/dashboard/api'
 import {
   TIME_GRANULARITY_OPTIONS,
   TIME_RANGE_PRESETS,
@@ -67,6 +71,35 @@ const USER_CHARTS: {
 
 const TOP_USER_LIMIT_OPTIONS = [5, 10, 20, 50]
 
+// UserStatDimensionSelect 模型/分组筛选下拉：首项为"全部"（不过滤），
+// 选项来自当前时间范围内实际出现过的值。
+function UserStatDimensionSelect(props: {
+  ariaLabel: string
+  allLabel: string
+  value: string
+  options: string[]
+  onChange: (value: string) => void
+}) {
+  const { ariaLabel, allLabel, value, options, onChange } = props
+  return (
+    <NativeSelect
+      size='sm'
+      aria-label={ariaLabel}
+      className='shrink-0'
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={options.length === 0 && value === ''}
+    >
+      <NativeSelectOption value=''>{allLabel}</NativeSelectOption>
+      {options.map((option) => (
+        <NativeSelectOption key={option} value={option}>
+          {option}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
+  )
+}
+
 interface UserChartsProps {
   filters: UserChartsFilters
   onFiltersChange: (filters: UserChartsFilters) => void
@@ -85,6 +118,8 @@ export function UserCharts(props: UserChartsProps) {
   const timeGranularity = props.filters.timeGranularity
   const selectedRange = props.filters.selectedRange
   const topUserLimit = props.filters.topUserLimit
+  const modelName = props.filters.modelName
+  const useGroup = props.filters.useGroup
   const onFiltersChange = props.onFiltersChange
 
   const timeRange = useMemo(() => {
@@ -138,11 +173,27 @@ export function UserCharts(props: UserChartsProps) {
   }, [resolvedTheme])
 
   const { data: userData, isLoading } = useQuery({
-    queryKey: ['dashboard', 'user-quota', timeRange],
+    queryKey: ['dashboard', 'user-quota', timeRange, modelName, useGroup],
     queryFn: async () =>
-      requireServerSuccess(await getUserQuotaDataByUsers(timeRange)),
+      requireServerSuccess(
+        await getUserQuotaDataByUsers({
+          ...timeRange,
+          model_name: modelName || undefined,
+          use_group: useGroup || undefined,
+        })
+      ),
     select: (res) => (res.success ? res.data : []),
     staleTime: 60_000,
+  })
+
+  // 筛选下拉的可选项：当前时间范围内出现过的模型与分组
+  const { data: filterOptions } = useQuery({
+    queryKey: ['dashboard', 'user-quota-filter-options', timeRange],
+    queryFn: async () =>
+      requireServerSuccess(await getUserStatFilterOptions(timeRange)),
+    select: (res) => (res.success ? res.data : undefined),
+    staleTime: 5 * 60_000,
+    retry: 1,
   })
 
   const chartData = useMemo(
@@ -217,6 +268,25 @@ export function UserCharts(props: UserChartsProps) {
             ))}
           </TabsList>
         </Tabs>
+
+        <UserStatDimensionSelect
+          ariaLabel={t('Filter by model')}
+          allLabel={t('All models')}
+          value={modelName}
+          options={filterOptions?.models ?? []}
+          onChange={(value) =>
+            onFiltersChange({ ...props.filters, modelName: value })
+          }
+        />
+        <UserStatDimensionSelect
+          ariaLabel={t('Filter by group')}
+          allLabel={t('All groups')}
+          value={useGroup}
+          options={filterOptions?.groups ?? []}
+          onChange={(value) =>
+            onFiltersChange({ ...props.filters, useGroup: value })
+          }
+        />
 
         {isLoading && (
           <Loader2 className='text-muted-foreground size-4 animate-spin' />

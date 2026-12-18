@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -48,7 +49,10 @@ func GetAllQuotaDates(c *gin.Context) {
 func GetQuotaDatesByUser(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	dates, err := model.GetQuotaDataGroupByUser(startTimestamp, endTimestamp)
+	// 可选筛选：只统计指定模型/分组的用量（空=不过滤）
+	modelName := strings.TrimSpace(c.Query("model_name"))
+	useGroup := strings.TrimSpace(c.Query("use_group"))
+	dates, err := model.GetQuotaDataGroupByUser(startTimestamp, endTimestamp, modelName, useGroup)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -57,6 +61,22 @@ func GetQuotaDatesByUser(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data":    dates,
+	})
+}
+
+// GetUserStatFilterOptions 用户统计筛选的可选项：时间范围内出现过的模型与分组。
+func GetUserStatFilterOptions(c *gin.Context) {
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	opts, err := model.GetQuotaDataFilterOptions(startTimestamp, endTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    opts,
 	})
 }
 
