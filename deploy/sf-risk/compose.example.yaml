@@ -1,0 +1,36 @@
+# Merge only into an isolated test stack providing db (PostgreSQL) and newapi.
+# Paths are relative to the test stack's first Compose file.
+services:
+  guard:
+    image: sf-risk:dev
+    command: ["node", "guard.mjs"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  risk:
+    image: sf-risk:dev
+    volumes: ["riskstate:/state"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD","node","worker.mjs","health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    environment:
+      READER_PW: ${READER_PW:?}
+      OPERATOR_PW: ${OPERATOR_PW:?}
+      SHARED_KEY_ID: ${SHARED_KEY_ID:?}
+      SHARED_USER_ID: ${SHARED_USER_ID:?}
+      CHANNELS: ${LAB_CHANNELS:?}
+      AUTO_DISABLE: "false"
+      TARGETS: ""
+      THRESHOLD: "3"
+      WINDOW_HOURS: "24"
+volumes:
+  riskstate: {}
+networks:
+  default:
+    internal: true
