@@ -12,5 +12,5 @@ docs
 !THIRD-PARTY-LICENSES.md
 **/.env
 **/.env.*
-deploy/sf-risk/ops/settings.json
-deploy/sf-risk/ops/deployments
+deploy/sf-risk
+services/sf-risk

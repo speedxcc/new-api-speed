@@ -41,5 +41,7 @@ electron/** linguist-vendored
 
 # TanStack Router regenerates this manifest from the route source files.
 web/src/routeTree.gen.ts linguist-generated
-deploy/sf-risk/*.mjs text eol=lf
+services/sf-risk/** text eol=lf
+scripts/*.py text eol=lf
+scripts/check-risk-contract.mjs text eol=lf
 deploy/sf-risk/ops/* text eol=lf

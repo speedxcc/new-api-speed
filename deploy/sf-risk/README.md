@@ -13,7 +13,7 @@
 
 ## 测试与运行
 
-Node 24，使用 node:sqlite。测试可直接使用 `node --test policy.test.mjs`。在本目录构建 `docker build -t sf-risk:dev .`。同一镜像分别执行 `node guard.mjs` 和 `node worker.mjs`。容器与数据库都在内网，不发布这两个服务的端口。
+Node 24，使用 node:sqlite。测试可直接使用 `node --test policy.test.mjs`。在仓库的 `services/sf-risk` 目录构建 `docker build -t sf-risk:dev .`。同一镜像分别执行 `node guard.mjs` 和 `node worker.mjs`。容器与数据库都在内网，不发布这两个服务的端口。
 
 | 环境变量 | 说明 |
 |---|---|

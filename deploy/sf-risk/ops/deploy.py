@@ -12,6 +12,8 @@ import sys
 import tarfile
 import time
 
+from release_manifest import CHANNELS, DIGEST, SHA, decode_index, validate, verify_component
+
 OPS = Path(__file__).resolve().parent
 ROOT = OPS.parents[2]
 EXTRAS = ['guard', 'sf-trace', 'risk']
@@ -76,40 +78,63 @@ def settings():
     return c
 
 
-REVISION = 'org.opencontainers.image.revision'
-
-
-def pull_image(ref):
-    docker('pull', '--quiet', ref, timeout=1200)
-    # Inspect only the ID and labels. Never print a container environment.
+def inspect_image(ref):
     fmt = '{{.Id}} {{json .Config.Labels}}'
     result = docker('image', 'inspect', '--format', fmt, ref, capture=True)
     image_id, labels = result.split(' ', 1)
-    require(re.fullmatch(r'sha256:[a-f0-9]{64}', image_id), 'Invalid Docker image ID')
+    require(re.fullmatch(DIGEST, image_id), 'Invalid Docker image ID')
     return image_id, json.loads(labels) or {}
 
 
-def pull_pair(c, revision=None):
-    base = c['image_owner']
+def channel_manifest(c, revision=None):
+    base, channel = c['image_owner'], c['release_channel']
     require(base in ('ghcr.io/speedxcc', '127.0.0.1:15050/speedxcc'), 'Unknown image owner')
-    require(c['release_channel'] in ('risk-stable', 'risk-dev', 'risk-staging'), 'Unknown release channel')
+    require(channel in CHANNELS, 'Unknown release channel')
     if revision is not None:
-        require(re.fullmatch('[a-f0-9]{40}', revision), 'Specify a full 40-character Git SHA')
-    # In production a SHA is an assertion, never a way around promotion.
-    tag = c['release_channel']
-    if revision is not None and tag != 'risk-stable':
-        tag = 'sha-' + revision
-    app_id, labels = pull_image(base + '/new-api-speed:' + tag)
-    rev = labels.get(REVISION, '')
-    require(re.fullmatch('[a-f0-9]{40}', rev) and (revision is None or rev == revision),
-            'New API revision missing or unexpected')
-    require(labels.get('io.speedfaster.ops.version') == '1', 'Incompatible deployment tools')
-    digest = labels.get('io.speedfaster.risk.digest', '')
-    require(re.fullmatch(r'sha256:[a-f0-9]{64}', digest), 'Invalid risk digest')
-    # An alias can move while we deploy. Never resolve a second floating tag.
-    risk_id, risk_labels = pull_image(base + '/sf-risk@' + digest)
-    require(risk_labels.get(REVISION) == rev, 'New API and risk revisions differ')
-    return dict(revision=rev, app_id=app_id, risk_id=risk_id, risk_digest=digest)
+        require(re.fullmatch(SHA, revision), 'Specify a full 40-character Git SHA')
+    tag = 'sha-' + revision if revision and channel != 'risk-stable' else channel
+    raw = docker('buildx', 'imagetools', 'inspect', '--raw', base + '/new-api-speed:' + tag, capture=True)
+    return decode_index(raw, CHANNELS[channel], revision)
+
+
+def resolve_images(c, data, current=None, risk_only=False):
+    if risk_only:
+        require(current and current['app'] == data['app'],
+                'Risk-only update requires the same approved app. Use a verified joint update first.')
+    for key, name in (('app', 'new-api-speed'), ('risk', 'sf-risk')):
+        if current and current[key] == data[key]:
+            ref = current[key + '_id']
+        else:
+            ref = c['image_owner'] + '/' + name + '@' + data[key]['digest']
+            docker('pull', '--quiet', ref, timeout=1200)
+        image_id, labels = inspect_image(ref)
+        verify_component(labels, key, data[key])
+        data[key + '_id'] = image_id
+    return data
+
+
+def images(version):
+    path = STORE / version / 'images.json' if version else None
+    if not path or not path.is_file():
+        return None
+    data = load(path)
+    if data.get('schema') != 2:
+        return None  # first transition from a legacy paired release
+    validate(data, data['ref'])
+    return data
+
+
+def changed_services(service, before, after):
+    if not before or not after:
+        return [service, 'sf-trace', 'risk', 'guard']
+    result = []
+    if before['app_id'] != after['app_id']:
+        result.append(service)
+    if before['proxy_id'] != after['proxy_id'] or before['trace_config'] != after['trace_config']:
+        result.append('sf-trace')
+    if before['risk_id'] != after['risk_id']:
+        result.extend(['risk', 'guard'])
+    return result
 
 
 def overlay(c, release, app, risk):
@@ -254,33 +279,82 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             execute('node','-e',"require('fs').rmSync(process.argv[1],{recursive:true})",folder)
             tmp.unlink(missing_ok=True)
 
-    def stage(self,old_image,revision=None):
-        pair=pull_pair(self.c,revision)
-        rev=pair['revision']
-        version=rev[:12]+'-'+secrets.token_hex(4)
-        release=STORE/version
+    def verify_active(self, active, current, old_image):
+        if not current:
+            return
+        require(current['app_id'] == old_image, 'Running app differs from the recorded release')
+        for service, field in (('guard', 'risk_id'), ('risk', 'risk_id'), ('sf-trace', 'proxy_id')):
+            cid = self.compose(active, 'ps', '-q', service, capture=True)
+            require(re.fullmatch('[a-f0-9]{12,64}', cid), 'Expected one running ' + service)
+            require(docker('inspect', '-f', '{{.Image}}', cid, capture=True) == current[field],
+                    'Unexpected running image: ' + service)
+
+    def stage(self, old_image, revision=None, risk_only=False, rollback_risk=False):
+        active = self.state['active']
+        current = images(active)
+        self.verify_active(active, current, old_image)
+        if rollback_risk:
+            previous = images(self.state.get('risk_previous'))
+            require(current and previous, 'No earlier compatible risk release')
+            require(previous['ref'] == current['ref'] == CHANNELS[self.c['release_channel']],
+                    'Cannot mix release channels')
+            # This local combination was not published as a candidate. Preserve both sources.
+            data = {**current, 'risk': previous['risk'], 'risk_id': previous['risk_id'],
+                    'risk_rollback_from': self.state['risk_previous']}
+            for key in ('app', 'risk'):
+                _, labels = inspect_image(data[key + '_id'])
+                verify_component(labels, key, data[key])
+        else:
+            data = channel_manifest(self.c, revision)
+            if current:
+                require(current['ref'] == data['ref'] or not risk_only, 'Cannot mix release channels')
+            resolve_images(self.c, data, current, risk_only)
+
+        version = data['sha'][:12] + '-' + secrets.token_hex(4)
+        prefix = self.c['project'] + '-sf'
+        release = STORE/version
+        if risk_only:
+            require(current, 'Need a v2 baseline')
+            data.update(proxy_id=current['proxy_id'], trace_config=current['trace_config'])
+        else:
+            data['proxy_id'] = docker('image', 'inspect', '--format', '{{.Id}}',
+                                      self.c['nginx_image'], capture=True)
+            peer = self.c['sub_host'] + ':' + str(self.c['sub_port'])
+            data['trace_config'] = (OPS/'nginx-trace.conf').read_text().replace('__SUB_ENDPOINT__', peer)
+        changes = changed_services(self.service, current, data)
+        if not changes:
+            print('Already running the selected images. No containers changed.')
+            return None
+        print('Staging', version, 'services:', ', '.join(changes), flush=True)
         release.mkdir()
-        prefix=self.c['project']+'-sf'
-        app=prefix+'-newapi:'+version
-        risk=prefix+'-risk:'+version
-        print('Staging',version,flush=True)
-        docker('image','tag',pair['app_id'],app)
-        docker('image','tag',pair['risk_id'],risk)
-        save(release/'images.json',pair)
-        docker('run','--rm','--network','none',risk,'node','--test',timeout=90)
-        save(release/'overlay.json',overlay(self.c,release,app,risk))
+        old = load(STORE/active/'overlay.json') if current else None
+        if risk_only:
+            # Preserve the running app, proxy and network configuration byte for byte.
+            manifest = old
+        else:
+            manifest = overlay(self.c, release, '', '')
+        services = manifest['services']
+        for name, key, suffix in [(self.service, 'app_id', 'newapi'), ('risk', 'risk_id', 'risk'),
+                                  ('sf-trace', 'proxy_id', 'trace')]:
+            if name not in changes:
+                services[name] = old['services'][name]
+                continue
+            local = prefix + '-' + suffix + ':' + version
+            docker('image', 'tag', data[key], local)
+            services[name]['image'] = local
+        if 'risk' not in changes:
+            services['guard'] = old['services']['guard']
+        else:
+            services['guard']['image'] = services['risk']['image']
+        save(release/'images.json', data)
+        save(release/'overlay.json', manifest)
+        risk = services['risk']['image']
+        docker('run', '--rm', '--network', 'none', risk, 'node', '--test', timeout=90)
         # Before touching New API, verify the reader's actual access to the audit view.
         docker('run','--rm','--network',self.c['sub_network'],'-e','READER_PW',
                '-e','SF_PG_DATABASE='+self.c['pg_database'],'-e','SF_PG_HOST='+self.c['pg_host'],
                '-e','SF_PG_PORT='+str(self.c['pg_port']),risk,'node','ops/check.mjs','db',
                env={**os.environ,'READER_PW':self.c['secrets']['READER_PW']})
-        # Preserve the exact proxy image for rollback even if its original tag moves.
-        proxy_id=docker('image','inspect','--format','{{.Id}}',self.c['nginx_image'],capture=True)
-        proxy=prefix+'-trace:'+version
-        docker('image','tag',proxy_id,proxy)
-        manifest=load(release/'overlay.json')
-        manifest['services']['sf-trace']['image']=proxy
-        save(release/'overlay.json',manifest)
         self.compose(version,'config','--quiet')
         if not self.state['active']:
             # Tag the exact image in use, even if the base compose uses a moving tag.
@@ -289,16 +363,17 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             save(release/'original.json',{'services':{self.service:{'image':fallback}}})
         return version
 
-    def activate(self,v):
-        self.compose(v,'up','-d','--no-build','--no-deps','--pull','never',self.service,'sf-trace','risk','guard',timeout=300)
+    def activate(self,v,changes):
+        self.compose(v,'up','-d','--no-build','--no-deps','--pull','never',*changes,timeout=300)
         self.health(v)
 
     def recover(self):
         old=load(self.pending)
         require(old['identity']==self.identity,'Unexpected deployment target')
+        changes=old.pop('services', [self.service, 'sf-trace', 'risk', 'guard'])
         prev=old['active']
         if prev:
-            self.activate(prev)
+            self.activate(prev,changes)
         else:
             # Only reverse the new services. Never tear down the whole stack or delete volumes.
             v=old['candidate']
@@ -318,27 +393,41 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.pending.unlink()
         print('Previous configuration restored')
 
-    def switch(self,v):
-        old=self.state['active']
-        self.mysql_backup()
+    def switch(self, v, risk_only=False):
+        if v is None:
+            return
+        old = self.state['active']
+        before, after = images(old), images(v)
+        changes = changed_services(self.service, before, after)
+        require(changes, 'No service changes to activate')
+        require(not risk_only or changes == ['risk', 'guard'], 'Unexpected non-risk changes')
+        if self.service in changes:
+            self.mysql_backup()
         if old:
             self.backup(old)
-        save(self.pending,{**self.state,'candidate':v})
+        previous_risk = self.state.get('risk_previous')
+        if 'risk' in changes:
+            previous_risk = old if before and after and before['ref'] == after['ref'] else None
+        save(self.pending, {**self.state, 'candidate': v, 'services': changes})
         try:
-            self.activate(v)
-            save(self.current,dict(identity=self.identity,active=v,previous=old))
+            self.activate(v, changes)
+            save(self.current, dict(identity=self.identity, active=v, previous=old, risk_previous=previous_risk))
             self.pending.unlink()
-        except (Exception,KeyboardInterrupt):
-            print('Activation failed; restoring previous release',file=sys.stderr)
+        except (Exception, KeyboardInterrupt):
+            print('Activation failed; restoring previous release', file=sys.stderr)
             self.recover()
             raise
-        print('Active:',v)
+        print('Active:', v)
 
-    def execute(self,cmd,revision=None):
+    def execute(self,cmd,revision=None,risk_only=False):
         if cmd=='init-db':
             return self.init_db()
         if self.pending.exists():
             require(cmd=='rollback','Interrupted release. Use rollback before another operation.')
+            if risk_only:
+                pending = load(self.pending)
+                require(pending.get('active') and pending.get('services') == ['risk', 'guard'],
+                        'Interrupted joint update. Use rollback without a component.')
             return self.recover()
         active=self.state['active']
         if cmd=='backup':
@@ -352,9 +441,21 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         img=self.preflight()
         if cmd=='plan':
             docker('image','inspect','--format','{{.Id}}',self.c['nginx_image'],capture=True)
+            if images(active):
+                data=images(active)
+                print('Running:', data['app']['revision'], 'risk:', data['risk']['revision'],
+                      'previous risk release:', self.state.get('risk_previous'))
+                print('App digest:', data['app']['digest'], 'risk digest:', data['risk']['digest'])
+                if data.get('risk_rollback_from'):
+                    print('Local risk rollback from:', data['risk_rollback_from'])
+                else:
+                    print('Candidate:', data['candidate'])
             print('Images:', self.c['image_owner'], self.c['release_channel'])
             print('Target:',self.identity,'active:',active,'previous:',self.state['previous'])
             return
+        if risk_only:
+            require(active and cmd in ('update','rollback'), 'Install a v2 release first')
+            return self.switch(self.stage(img,revision,True,cmd=='rollback'),True)
         if cmd=='rollback':
             prev=self.state['previous']
             if not prev and active and (STORE/active/'original.json').is_file():
@@ -421,10 +522,15 @@ def main():
     os.umask(0o077)
     arg=argparse.ArgumentParser()
     arg.add_argument('command',choices=['init','attach','detach','init-db','plan','install','update','backup','rollback','healthcheck'])
-    arg.add_argument('revision',nargs='?')
+    arg.add_argument('selection',nargs='?')
+    arg.add_argument('sha',nargs='?')
     args=arg.parse_args()
     cmd=args.command
-    require(args.revision is None or cmd in ('install','update'),'Unexpected revision')
+    risk_only=args.selection=='risk'
+    require(not risk_only or cmd in ('update','rollback'),'Unsupported component command')
+    require(not args.sha or risk_only,'Unexpected argument')
+    revision=args.sha if risk_only else args.selection
+    require(revision is None or (cmd in ('install','update') and re.fullmatch(SHA,revision)),'Unexpected revision')
     if cmd=='init':
         require(ROOT not in CONFIG.parents and not CONFIG.exists(),'Choose a new file outside the checkout')
         CONFIG.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -441,7 +547,7 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if cmd in ('attach','detach'):
             return integrate(cmd,cfg)
-        Deploy(cfg).execute(cmd,args.revision)
+        Deploy(cfg).execute(cmd,revision,risk_only)
 
 
 if __name__=='__main__':

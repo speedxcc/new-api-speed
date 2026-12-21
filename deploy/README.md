@@ -2,9 +2,7 @@
 
 New API、sf-guard、sf-risk 与内部 Nginx 联合更新见 [SpeedFaster 单机部署说明](sf-risk/ops/README.md)。启用联合更新时，请勿同时使用下方独立镜像更新任务。
 
-配合仓库的 GitHub Actions(`release-ghcr.yml`)使用:main 分支一 push,
-GHCR 自动产出 `:latest` + `:sha-<短哈希>` 镜像,服务器上的 Watchtower
-每 5 分钟拉一次新镜像并自动重启 new-api 容器。
+以下仅作旧式独立部署参考。当前分支的 main 构建只更新预发布渠道，稳定标签需单独批准。风控联合部署禁用 Watchtower 单独替换组件。
 
 ## 首次部署
 

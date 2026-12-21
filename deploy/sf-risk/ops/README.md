@@ -4,32 +4,52 @@
 
 **当前只做本地演练。以下是将来发布并获得上线授权后的操作。** 工作流不含 SSH 或服务器部署步骤。推送开发分支会向 GHCR 发布开发镜像，请先检查两个包的可见性和 Actions 权限，已有公开包的新增标签也会公开。
 
-## 镜像和版本
+## 组件和版本清单 v2
 
-| 组件 | 来源 | 运行方式 |
+| 组件 | 来源 | 部署方式 |
 | --- | --- | --- |
-| New API | `ghcr.io/speedxcc/new-api-speed` | 通过渠道标签或完整提交号选择版本 |
-| Guard、风控 worker | `ghcr.io/speedxcc/sf-risk` | 从 New API 标签读取风控镜像摘要，分别运行 `node guard.mjs`、`node worker.mjs` |
-| sf-trace | 本机已准备的 Nginx 镜像 | 配置随部署工具分发，切换时保留原镜像 |
+| New API | `ghcr.io/speedxcc/new-api-speed`，仓库根 Dockerfile | 按清单 app.digest 选择已验证的镜像 |
+| Guard 与 Worker | `ghcr.io/speedxcc/sf-risk`，[独立模块](../../../services/sf-risk/) | 按 risk.digest 选择同一镜像，分别启动 guard.mjs 和 worker.mjs |
+| sf-trace | 已准备的 Nginx 镜像和代理模板 | 仅代理镜像或渲染后的模板改变时切换 |
 | Sub2API、MySQL、PostgreSQL、Redis | 已有服务 | 不重建 |
+
+### 什么时候重新构建
+
+| 相对同分支上次成功候选的差异 | 应用镜像 | 风控镜像 |
+| --- | --- | --- |
+| 首次、旧版清单、无可用基线、手动运行、契约或共享接口改变、未知路径 | 构建 | 构建 |
+| 仅 `services/sf-risk` 的内部实现 | 复用 | 构建 |
+| 仅 New API 业务或前端 | 构建 | 复用 |
+| 仅部署脚本、代理模板 | 复用 | 复用，重新交付工具包 |
+| 只有 docs/ 或 README.md 且已有基线 | 跳过 | 跳过 |
+
+脚本取最近十次成功运行中同一来源、仍为当前祖先且有有效清单的基线。比较完整 Git 差异，含删除及中间失败的提交。涉及双方的路径（例如 admin.mjs、gateway.mjs、controller/risk_center.go、router/api-router.go）保守地全量构建。手动运行可强制重建以更新基础依赖。
+
+### 清单、审批和兼容性
+
+候选保存于 Actions 的 candidate.json。去掉最外层的 index 字段后，同一份清单也放在 New API 候选 OCI 索引的 `io.speedfaster.release` 注解中。index 是该索引的 digest。渠道只移动一个索引，主机读取一次后凭清单内各自的 digest 拉取两个独立镜像。请保留被引用的原始 build 标签和摘要，清理镜像前核对历史引用。
+
+- sha 代表整次发布的 Git 提交。app.revision 和 risk.revision 代表各自实际构建的提交，可以不同。组件版本由完整提交号和镜像摘要标识。
+- [contract.json](contract.json) 定义 API、风险状态格式与部署协议版本。脚本对照两个镜像的来源、组件类型、提交、接口和工具版本检查，另核对风控状态版本。版本要求严格相等。新增不兼容变更必须更新契约和对应的迁移、恢复方案。工具不会自动迁移持久化状态格式。
+- 变更主应用时执行 Go 和前端全量测试。每份候选均检查发布脚本、部署脚本、风控单测，并用两个实际选中的镜像进行网络隔离的接口冒烟测试。测试使用一次性 SQLite、临时登录账号和内存风控回调，覆盖报告与当前用户告警。上游、计费和真实处罚另行验收。
 
 ## 候选构建和生产审批
 
-1. 推送 `feature/sub2api-risk-control` 或 `main` 后，Build GHCR candidate 运行前后端、部署和发布测试。先发布并测试风控镜像，再构建绑定风控摘要的 New API。按摘要拉取核对两者的来源、提交号及配对关系。失败可能留下 SHA 标签，只有成功的工作流及其清单可以作为候选依据。
+1. 推送 `feature/sub2api-risk-control` 或 `main` 后，Build GHCR candidate 先计算需要构建的组件，测试通过后组合清单。失败可能留下临时标签，只使用成功任务的清单。
 2. 每次构建产生 `rc-运行ID-尝试次数`，同一候选的两个镜像共用这个标签和 `sha-完整提交号`。开发分支只移动 New API 的 `risk-dev`，主干只移动 `risk-staging`。工作流附件包括 `manifest-rc-…` 下的 candidate.json 和 `speedfaster-ops-rc-…` 工具包。记录两个 digest、源提交和候选编号，保存需要长期留档的附件。
 3. 只有主干候选可以申请晋级。在预发布环境验收后，核对实际镜像摘要与该次构建摘要相同，检查数据库兼容性、备份、上个可回滚版本和审批范围。验收由负责人执行，当前未自动部署预发布环境。主干前移、候选重跑或附件过期时重新选择有效候选并验收。
 4. **正式启用前**先让这两份工作流经代码审查进入默认分支，关闭旧版直接发布路径，限制主干写入及工作流修改权限。仓库 Settings → Environments 中配置 production，仅允许 main，建议开启 Required reviewers。单人团队可由仓库所有者确认，要求双人复核时另配审核人并禁止自批。环境名称本身不会强制额外审批。当前开发分支推送不改变这些远端设置。
 5. 由 speedxcc 在 Actions → Approve and promote GHCR candidate → Run workflow 选择 main，填写 Run ID、Attempt 和 `APPROVE <40 位提交号>`。工作流核实所有者、主干、候选工作流路径、构建结果、当前提交、附件和镜像摘要。晋级任务引用 production 环境并再次校验。禁止重跑旧审批任务，需重新手动发起审批。
-6. 晋级按摘要复制 New API 清单到 `risk-stable` 和兼容标签 `latest`，风控版本继续由 New API 内的摘要锁定。无重建、无 SSH。两个别名逐个写入，若中途失败先核对标签再处理，生产部署只认 risk-stable。启用前停用任何按 latest 自动更新生产的外部工具。生产部署仍需单独执行，镜像晋级不包含部署或数据库变更。
+6. 晋级按摘要复制 New API 清单到 `risk-stable` 和兼容标签 `latest`，风控版本由同一 OCI 清单的 risk.digest 锁定。无重建、无 SSH。两个别名逐个写入，若中途失败先核对标签再处理，生产部署只认 risk-stable。启用前停用任何按 latest 自动更新生产的外部工具。生产部署仍需单独执行，镜像晋级不包含部署或数据库变更。
 
-- 主机按摘要拉取风控镜像并核对两个镜像的完整提交号。摘要或版本异常会在切换前中止。SHA 标签仍可被有写权限的人重新发布，所以应限制仓库和包的写权限。部署记录 `images.json` 保存提交号、风控摘要及本机镜像 ID。版本回滚使用本地标签。
+- 主机按摘要拉取变化的镜像，并分别核对它们的源提交。摘要或版本异常会在切换前中止。SHA 标签仍可被有写权限的人重新发布，所以应限制仓库和包的写权限。部署记录 `images.json` 保存提交号、风控摘要及本机镜像 ID。版本回滚使用本地标签。
 - 风控源码、Dockerfile、工作流、脱敏部署工具和规则模板都在同一 Git 仓库维护。部署工具通过工作流附件 `speedfaster-ops-<候选编号>` 单独交付。若以后变更脚本、代理模板或 SQL，需审核并另行更新工具包，破坏兼容性时同步提升工具版本。日常更新不执行远程下载的新脚本。
 - 工作流使用仓库的 `GITHUB_TOKEN` 和 `packages: write`。如包已存在，确认该仓库对两个包都有写权限。私有包拉取需先在部署账号下使用有权读这两个包的 GitHub 账号登录 `docker login ghcr.io -u GITHUB用户名`，交互输入仅授予 `read:packages` 的个人访问令牌（classic）。不要将令牌放进命令、配置样例或仓库。参见 [GitHub Container Registry 文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
 
 ## 首次准备
 
 1. 保留原应用目录 `/www/dk_project/dk_app/newapi/newapi_xjh4`。从受信任的成功任务下载对应提交的工具附件，解开外层 ZIP 后把 `speedfaster-ops.tar.gz` 解到独立目录（例如 `/opt/speedfaster-ops`），保留相对路径。检查脚本后进入该目录。不要并行运行原更新任务、面板重建或 Watchtower。
-2. 需要本机 Docker Unix socket、Compose v2、Bash、Python 3.8+、curl、tar 和 gzip。仅在启用备份上传时需要 Git。预先准备可信的 nginx:stable-alpine 镜像，建议在配置指定 digest。保留足够的镜像与备份空间。
+2. 需要本机 Docker Unix socket、Compose v2、Docker Buildx（需要 imagetools inspect --raw）、Bash、Python 3.8+、curl、tar 和 gzip。仅在启用备份上传时需要 Git。预先准备可信的 nginx:stable-alpine 镜像，建议在配置指定 digest。保留足够的镜像与备份空间。
 3. 以同一系统用户从工具包根目录执行 `bash scripts/deploy-risk.sh init`，生成权限为 0600 的 `/etc/speedfaster/settings.json`。用 `SF_RISK_CONFIG` 可指定其他绝对路径。配置目录应独占、不可由其他用户写入、位于所有 Git 工作区之外。初始化不会修改 Docker 或数据库。
 4. 比照下表完成配置。进入原项目目录，用 `docker compose -f docker-compose.yml config --services` 核对服务名，用 `docker network ls` 核对网络。原项目须包含 new-api 和 mysql，已有容器运行中，且 mysql 容器内可使用 MYSQL_ROOT_PASSWORD 或 MYSQL_ROOT_PASSWORD_FILE。脚本不复制原文件中的数据库密码。不要输出完整 Compose 配置或环境变量。
 
@@ -76,10 +96,14 @@ attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会�
 
 ## 日常操作
 
-在原应用目录执行，无需再切换多个项目。
+首次切入 v2 必须更新工具包，保留私有配置、原部署目录和历史标签。原有 v1 管理的实例首次用 `./deploy.sh update` 完整建立 v2 基线。全新安装仍用 install。旧镜像缺少 v2 声明，不能直接单独替换风控。v2 工具读取旧渠道失败会中止，不会绕过清单校验。
+
+在原应用目录执行，update 自动按镜像 ID 对比，组合不变时跳过。若手动改变网络、凭据或宿主机 Compose 配置，需要单独规划配置重载。镜像增量更新不会自动处理此类变更。
 
 ```bash
-./deploy.sh                # 按配置的渠道拉取、校验、备份并联合更新
+./deploy.sh                # 按配置的渠道选择版本，仅切换变化的服务
+./deploy.sh update risk    # 只切换 Guard 和 Worker，要求候选与运行中的应用完全匹配
+./deploy.sh rollback risk  # 用本机上一次已部署风控镜像，保留当前应用
 ./deploy.sh deploy "$SHA"  # 可选，SHA 为已发布的完整 40 位提交号
 ./deploy.sh status         # 服务、旧记录、联合版本和健康状态
 ./deploy.sh backup         # MySQL 与风控状态
@@ -87,6 +111,9 @@ attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会�
 ./deploy.sh rollback       # 恢复前一组镜像和代理配置
 ```
 
+- `update risk` 可加完整发布提交号，正式渠道仅作核对。若清单要求更换应用、运行镜像与本地状态不符或契约不匹配，操作拒绝执行。没有旧风控基线时也不能单独回滚。
+- 单独回滚使用本机上一组风控镜像 ID 与现有应用重组，核验同一来源分支和兼容声明。中间只升级过应用也保留风控历史。重组会在本机记录两端提交和摘要以及回滚来源，status 以实际部署的组件为准。该操作既不创建远程候选也不更改渠道。下次普通更新仍会跟随目标渠道。若需要维持回滚结果，暂停自动跟随。
+- 风控切换前快照策略和 SQLite，不触发 MySQL 备份或重启主应用。短暂切换期间审计可能受影响。健康检查失败时只恢复本次涉及的容器。中断时 pending.json 保留原始范围，执行 `./deploy.sh rollback` 恢复未完成的操作。禁止同时运行多个 worker。
 - 现有 `restore <文件>` 仍仅恢复 MySQL，先备份当前数据库。该命令会写库。启用联合版本后仅接受完整提交号，不能指定 latest 或短标签。正式渠道指定 SHA 只核对已晋级版本，不能跳过审批。开发和预发布可按 SHA 选择测试版本。历史 GHCR 部署仅在未进入联合管理时使用。不要用单独的 docker compose up 绕过版本覆盖文件。
 - 默认不会上传备份。可在独立私有备份仓库、确认允许对外发送的前提下显式启用 SF_BACKUP_GIT=1，范围仅限 MySQL 的 sql.gz。数据库和风控备份各保留最近 14 份。不得把备份、密码、实际 settings.json 或 SQLite 数据放进源码 Git。
 - 版本覆盖文件在配置目录下 deployments/<版本>/overlay.json，实际密钥在运行时解析。风控卷 sfpolicy 和 sfstate 保留现有规则、计次和到期时间。更新和回滚不会删除这些卷。备份目录 deployments/backups 存放在线 SQLite 快照及策略 JSON。恢复风控快照前需停掉 worker、核实账号处置与持久化状态一致，避免重放旧事件。镜像回滚不回滚部署工具、MySQL、应用迁移、Sub2API 配置或封禁记录。
@@ -94,6 +121,6 @@ attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会�
 
 ## 本地验证
 
-在仓库根目录运行 `python3 -B deploy/sf-risk/ops/test_deploy.py` 做离线检查。风控单元测试在 `deploy/sf-risk` 下执行 `node --test`，或运行临时容器并为 /tmp 提供可写 tmpfs。正式运行的 worker 根文件系统为只读。
+在仓库根目录运行 `python3 -B deploy/sf-risk/ops/test_deploy.py` 和 `python3 -B scripts/test_ghcr.py` 做离线检查。风控单元测试在 `services/sf-risk` 下执行 `node --test`，或运行临时容器并为 /tmp 提供可写 tmpfs。正式运行的 worker 根文件系统为只读。
 
-本地演练使用仅在回环地址监听的临时 Registry、独立 Docker Compose 项目、合成数据、真实 MySQL 和 PostgreSQL，以及模拟上游健康检查与 Request ID 回显。已验证双镜像更新、按 SHA 更新、拒绝错配和仓库暂停时的回滚。此前在原本地联调栈使用 Sub2API 0.2.30 和模拟模型做请求回归。未在 GitHub Actions 执行完整流水线，也未实测 GHCR 权限、生产网络、真实凭据或外部模型。
+v2 演练使用回环 Registry、独立 Compose 项目、合成版本、真实 MySQL 和 PostgreSQL 及模拟上游。验证了首次升级、仅风控切换、仅应用切换、重复更新、错配拒绝、离线风控回滚、应用升级后的风控回滚和故障注入后的自动恢复。临时仓库演练使用模拟审批记录，验证晋级前后索引摘要不变。没有发布 v2 到 GitHub、GHCR 或生产服务器。

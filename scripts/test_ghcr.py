@@ -15,12 +15,15 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.sha = '1' * 40
         self.data = dict(repository=release.REPO, ref=release.MAIN, sha=self.sha,
-                         candidate='rc-123-1', app='sha256:' + '2' * 64, risk='sha256:' + '3' * 64)
+                         candidate='rc-123-1', schema=2, contract=release.CONTRACT,
+                         index='sha256:' + '4' * 64,
+                         app=dict(revision=self.sha, digest='sha256:' + '2' * 64),
+                         risk=dict(revision=self.sha, digest='sha256:' + '3' * 64))
         self.env = dict(GITHUB_REPOSITORY=release.REPO, GITHUB_REF=release.MAIN, GITHUB_SHA=self.sha,
                         GITHUB_ACTOR='speedxcc', GITHUB_TRIGGERING_ACTOR='speedxcc',
                         GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
                         RUN_ID='123', ATTEMPT='1', CONFIRMATION='APPROVE ' + self.sha,
-                        APP_DIGEST=self.data['app'], RISK_DIGEST=self.data['risk'])
+                        APP_DIGEST=self.data['app']['digest'], RISK_DIGEST=self.data['risk']['digest'])
         context = patch.dict(os.environ, self.env)
         context.start()
         self.addCleanup(context.stop)
@@ -29,10 +32,72 @@ class ReleaseTests(unittest.TestCase):
         for ref, alias in [(release.DEV, 'risk-dev'), (release.MAIN, 'risk-staging')]:
             with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GITHUB_REF=ref, RUNNER_TEMP=d), \
                     patch.object(release, 'verify_images'), patch.object(release, 'read', return_value=self.sha), \
-                    patch.object(release, 'tag') as tag, patch.object(release, 'summary'):
+                    patch.object(release, 'tag') as tag, patch.object(release, 'summary'), \
+                    patch.object(release, 'smoke'), patch.object(release, 'create_index', side_effect=lambda d: d.update(index=self.data['index'])):
                 release.main('candidate')
-                self.assertEqual([x.args[2] for x in tag.call_args_list], ['rc-123-1', 'rc-123-1', alias])
+                release.main('publish')
+                self.assertEqual([x.args[2] for x in tag.call_args_list], ['rc-123-1', 'sha-' + self.sha, alias])
                 self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), {**self.data, 'ref': ref})
+
+    def test_plan_across_unreleased_commits_and_deleted_files(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
+            def commit():
+                git('add', '-A')
+                git('-c', 'user.name=localtest', '-c', 'user.email=local@test.invalid',
+                    'commit', '-qm', 'fixture')
+                return git('rev-parse', 'HEAD')
+            git('init', '-q')
+            risk = path/'services/sf-risk/rule.mjs'
+            risk.parent.mkdir(parents=True)
+            risk.write_text('original')
+            base = commit()
+            risk.unlink()
+            commit()
+            (path/'README.md').write_text('docs')
+            head = commit()
+            run = dict(head_branch='main', head_repository={'full_name': release.REPO},
+                       path='.github/workflows/release-ghcr.yml', event='push', conclusion='success',
+                       id=123, run_attempt=1, head_sha=base)
+            out = path/'result'
+            old = Path.cwd()
+            try:
+                os.chdir(path)
+                with patch.dict(os.environ, GITHUB_EVENT_NAME='push', GITHUB_OUTPUT=str(out)), \
+                        patch.object(release, 'api', return_value={'workflow_runs': [run]}), \
+                        patch.object(release, 'download', return_value={**self.data, 'sha': base}):
+                    release.plan(release.MAIN, head)
+                result = dict(line.split('=', 1) for line in out.read_text().splitlines())
+                self.assertEqual((result['app'], result['risk']), ('false', 'true'))
+                self.assertEqual(release.json.loads(result['app_base']), self.data['app'])
+            finally:
+                os.chdir(old)
+
+    def test_module_selection(self):
+        for files, expected in [
+                (['docs/setup.md', 'services/sf-risk/README.md'], set()),
+                (['services/sf-risk/worker.mjs'], {'risk'}),
+                (['web/src/app.tsx'], {'app'}),
+                (['deploy/sf-risk/ops/deploy.py'], {'tools'}),
+                (['services/sf-risk/admin.mjs', 'controller/user.go'], {'app', 'risk'}),
+                (['controller/risk_center.go'], {'app', 'risk'}),
+                (['deploy/sf-risk/ops/contract.json'], {'app', 'risk'}),
+                (['unknown'], {'app', 'risk'})]:
+            self.assertEqual(release.classify(files), expected)
+
+    def test_reuse_preserves_original_revision(self):
+        old = {**self.data['app'], 'revision': 'b' * 40}
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, RUNNER_TEMP=d, APP_DIGEST='',
+                                                            APP_BASE=release.json.dumps(old)), \
+                patch.object(release, 'verify_images') as verify, patch.object(release, 'smoke'), patch.object(release, 'create_index',
+                    side_effect=lambda data: data.update(index=self.data['index'])), \
+                patch.object(release, 'summary'), patch.object(release, 'tag'):
+            release.main('candidate')
+            self.assertEqual(verify.call_args.args[0]['app'], old)
+            self.assertEqual(verify.call_args.args[0]['risk'], self.data['risk'])
 
     def test_approval_fails_closed(self):
         for key, value in [('GITHUB_ACTOR', 'other'), ('GITHUB_TRIGGERING_ACTOR', 'other'),
@@ -59,11 +124,11 @@ class ReleaseTests(unittest.TestCase):
     def test_promote_exact_digest_after_rechecking(self):
         with patch.object(release, 'approved', return_value=self.data) as approve, \
                 patch.object(release, 'verify_images') as verify, patch.object(release, 'tag') as tag, \
-                patch.object(release, 'summary'):
+                patch.object(release, 'summary'), patch.object(release, 'check_index'):
             release.main('promote')
             self.assertEqual(approve.call_count, 2)
             verify.assert_called_once_with(self.data)
-            self.assertEqual(tag.call_args_list, [call(release.APP, self.data['app'], t)
+            self.assertEqual(tag.call_args_list, [call(release.APP, self.data['index'], t)
                                                   for t in ('risk-stable', 'latest')])
             tag.reset_mock()
             approve.side_effect = [self.data, {**self.data, 'risk': 'changed'}]

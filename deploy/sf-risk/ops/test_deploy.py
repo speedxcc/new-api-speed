@@ -18,47 +18,77 @@ class DeploymentTests(unittest.TestCase):
         self.c['secrets']['OPERATOR_PW'] = 'test-operator-only'
         self.c['secrets']['READER_PW'] = 'test-reader-only'
 
-    def test_pull_by_digest_from_one_channel(self):
-        revision = 'b' * 40
-        digest = 'sha256:' + 'c' * 64
-        labels = {deploy.REVISION: revision, 'io.speedfaster.risk.digest': digest,
-                  'io.speedfaster.ops.version': '1'}
-        with patch.object(deploy, 'pull_image', side_effect=[
-                ('app', labels), ('risk', {deploy.REVISION: revision})]) as pull:
-            result = deploy.pull_pair(self.c)
-            self.assertEqual([c.args[0] for c in pull.call_args_list], [
-                'ghcr.io/speedxcc/new-api-speed:risk-stable',
-                'ghcr.io/speedxcc/sf-risk@' + digest])
-            self.assertEqual(result, dict(app_id='app', risk_id='risk', revision=revision, risk_digest=digest))
+    def pair(self):
+        return dict(app=dict(digest='sha256:' + '1' * 64, revision='a' * 40),
+                    risk=dict(digest='sha256:' + '2' * 64, revision='b' * 40),
+                    sha='c' * 40, candidate='rc-1-1', ref=deploy.CHANNELS['risk-stable'],
+                    schema=2, contract={'api': 'v1', 'state': '1', 'ops': '2'},
+                    repository='speedxcc/new-api-speed')
 
-    def test_reject_bad_release_before_switch(self):
-        rev = '1' * 40
-        labels = {deploy.REVISION: rev, 'io.speedfaster.risk.digest': 'sha256:' + 'a' * 64,
-                  'io.speedfaster.ops.version': '1'}
-        for changed, expected in [({deploy.REVISION: '0' * 40}, 'revision'),
-                                  ({'io.speedfaster.ops.version': '2'}, 'Incompatible'),
-                                  ({'io.speedfaster.risk.digest': 'latest'}, 'digest'),
-                                  ({}, 'revisions differ')]:
-            with self.subTest(expected=expected), patch.object(deploy, 'pull_image', side_effect=[
-                    ('app', {**labels, **changed}), ('risk', {deploy.REVISION: '2' * 40})]) as pull:
-                with self.assertRaisesRegex(RuntimeError, expected):
-                    deploy.pull_pair(self.c, rev)
-                self.assertEqual(pull.call_args_list[0].args[0], 'ghcr.io/speedxcc/new-api-speed:risk-stable')
-
-    def test_non_production_can_select_candidate(self):
-        for channel in ('risk-dev', 'risk-staging'):
-            with patch.object(deploy, 'pull_image', return_value=('app', {})) as pull:
-                with self.assertRaisesRegex(RuntimeError, 'revision'):
-                    deploy.pull_pair({**self.c, 'release_channel': channel}, 'a' * 40)
-                pull.assert_called_once_with('ghcr.io/speedxcc/new-api-speed:sha-' + 'a' * 40)
+    def test_release_selection_pins_production_and_validates_source(self):
+        data = self.pair()
+        def index(d):
+            return json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json',
+                               'annotations': {'io.speedfaster.release': json.dumps(d)}})
+        with patch.object(deploy, 'docker', return_value=index(data)) as docker:
+            self.assertEqual(deploy.channel_manifest(self.c, data['sha']), data)
+            self.assertTrue(docker.call_args.args[-1].endswith(':risk-stable'))
+            with self.assertRaises(ValueError):
+                deploy.channel_manifest(self.c, 'a' * 40)
+            for channel in ('risk-staging', 'risk-dev'):
+                docker.return_value = index({**data, 'ref': deploy.CHANNELS[channel]})
+                deploy.channel_manifest({**self.c, 'release_channel': channel}, data['sha'])
+                self.assertTrue(docker.call_args.args[-1].endswith(':sha-' + data['sha']))
+            for change in [{'ref': deploy.CHANNELS['risk-dev']}, {'contract': {'api': 'v2'}},
+                           {'schema': 1}, {'risk': {'digest': 'latest'}}]:
+                docker.return_value = index({**data, **change})
+                with self.assertRaises(ValueError):
+                    deploy.channel_manifest(self.c)
 
     def test_no_pull_for_untrusted_references(self):
-        with patch.object(deploy, 'pull_image') as pull:
+        with patch.object(deploy, 'docker') as pull:
             for opts, version in [({}, 'latest'), ({}, 'abc1234'), ({'release_channel': 'latest'}, None),
                                   ({'image_owner': 'example.org/speedxcc'}, None)]:
                 with self.assertRaises(RuntimeError):
-                    deploy.pull_pair({**self.c, **opts}, version)
+                    deploy.channel_manifest({**self.c, **opts}, version)
             pull.assert_not_called()
+
+    def test_risk_update_refuses_app_change_or_missing_baseline(self):
+        with patch.object(deploy, 'docker') as docker:
+            for current in [None, {'app': {'digest': 'different'}}]:
+                with self.assertRaises(RuntimeError):
+                    deploy.resolve_images(self.c, self.pair(), current, True)
+            docker.assert_not_called()
+
+    def test_risk_update_reuses_app_and_rejects_state_mismatch(self):
+        pair = self.pair()
+        current = {**pair, 'app_id': 'old-app', 'risk': {}}
+        def inspect(ref):
+            key = 'app' if ref == 'old-app' else 'risk'
+            return ref, {'org.opencontainers.image.revision': pair[key]['revision'],
+                         'org.opencontainers.image.source': 'https://github.com/speedxcc/new-api-speed',
+                         'io.speedfaster.component': key, 'io.speedfaster.ops.version': '2',
+                         'io.speedfaster.api': 'v1', 'io.speedfaster.state': 'incompatible'}
+        with patch.object(deploy, 'docker') as docker, patch.object(deploy, 'inspect_image', side_effect=inspect):
+            with self.assertRaisesRegex(ValueError, 'state'):
+                deploy.resolve_images(self.c, pair, current, True)
+            docker.assert_called_once_with('pull', '--quiet', 'ghcr.io/speedxcc/sf-risk@' + pair['risk']['digest'], timeout=1200)
+
+    def test_failed_partial_rollout_only_restores_worker_and_guard(self):
+        before = dict(app_id='a', risk_id='r1', proxy_id='p', trace_config='config', ref='main')
+        after = {**before, 'risk_id': 'r2'}
+        with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
+                patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), patch.object(deploy, 'images', side_effect=[before, after]):
+            tool = deploy.Deploy(self.c)
+            tool.state.update(active='old', previous='older')
+            with patch.object(tool, 'mysql_backup') as mysql, patch.object(tool, 'backup'), \
+                    patch.object(tool, 'activate', side_effect=[RuntimeError('bad'), None]) as act:
+                with self.assertRaisesRegex(RuntimeError, 'bad'):
+                    tool.switch('next', True)
+                self.assertEqual([c.args for c in act.call_args_list],
+                                 [('next', ['risk', 'guard']), ('old', ['risk', 'guard'])])
+                mysql.assert_not_called()
+                self.assertEqual(deploy.load(tool.current), tool.state)
 
     def test_overlay_is_scoped_and_does_not_store_passwords(self):
         current = deploy.overlay(self.c, self.path, 'app:v', 'risk:v')
@@ -84,6 +114,19 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Unexpected deploy.sh'):
                 deploy.integrate('attach', self.c)
         self.assertEqual(original.read_text(), '#!/bin/bash\necho different\n')
+
+    def test_scoped_rollback_never_recovers_a_joint_update(self):
+        with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
+                patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}):
+            tool = deploy.Deploy(self.c)
+            with patch.object(tool, 'recover') as recover:
+                deploy.save(tool.pending, {'active': 'old', 'services': ['new-api', 'risk', 'guard']})
+                with self.assertRaisesRegex(RuntimeError, 'joint update'):
+                    tool.execute('rollback', risk_only=True)
+                recover.assert_not_called()
+                deploy.save(tool.pending, {'active': 'old', 'services': ['risk', 'guard']})
+                tool.execute('rollback', risk_only=True)
+                recover.assert_called_once()
 
     def test_activation_failure_restores_last_good_and_keeps_failed_recovery_pending(self):
         with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'):

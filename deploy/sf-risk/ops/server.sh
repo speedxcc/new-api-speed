@@ -183,7 +183,10 @@ case "${1:-update}" in
     mysql-backup) db_backup ;;
     status) do_status; risk plan; if managed; then risk healthcheck; fi ;;
     restore) [[ $# -eq 2 ]] || die "restore <file>"; do_restore "$2" ;;
-    rollback) if managed; then risk rollback; else do_rollback; fi ;;
+    rollback)
+        if managed; then risk "$@"
+        elif [[ $# -eq 1 ]]; then do_rollback
+        else die "No managed risk release"; fi ;;
     deploy)
         shift
         if managed; then
@@ -191,5 +194,5 @@ case "${1:-update}" in
         else
             do_deploy "$@"
         fi ;;
-    *) die "deploy.sh [install [SHA] | update [SHA] | plan | backup | restore <file> | rollback | status | healthcheck]" ;;
+    *) die "deploy.sh [install [SHA] | update [risk] [SHA] | plan | backup | restore <file> | rollback [risk] | status | healthcheck]" ;;
 esac

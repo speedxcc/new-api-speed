@@ -7,18 +7,45 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ghcr-pair-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  tests:
+  plan:
     if: github.repository == 'speedxcc/new-api-speed' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/sub2api-risk-control')
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.plan.outputs.app }}
+      risk: ${{ steps.plan.outputs.risk }}
+      app_base: ${{ steps.plan.outputs.app_base }}
+      risk_base: ${{ steps.plan.outputs.risk_base }}
+      publish: ${{ steps.plan.outputs.publish }}
+      api: ${{ steps.plan.outputs.api }}
+      state: ${{ steps.plan.outputs.state }}
+      ops: ${{ steps.plan.outputs.ops }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/ghcr-release.py plan
+
+  tests:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
     uses: ./.github/workflows/fork-reusable-tests.yml
 
   build-and-push:
-    needs: tests
+    needs: [plan, tests]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' &&
+      (needs.tests.result == 'success' || (needs.plan.outputs.app == 'false' && needs.tests.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -26,7 +53,7 @@ jobs:
       packages: write
     env:
       OWNER: ghcr.io/speedxcc
-      TAG: sha-${{ github.sha }}
+      TAG: build-${{ github.run_id }}-${{ github.run_attempt }}
       RC: rc-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
@@ -51,45 +78,47 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish shared Guard and worker image
+        if: needs.plan.outputs.risk == 'true'
         id: risk
         uses: docker/build-push-action@v6
         with:
-          context: ./deploy/sf-risk
+          context: ./services/sf-risk
           platforms: linux/amd64
-          push: true
+          outputs: type=registry,oci-mediatypes=true
           tags: ${{ env.OWNER }}/sf-risk:${{ env.TAG }}
           labels: |
             org.opencontainers.image.source=https://github.com/speedxcc/new-api-speed
             org.opencontainers.image.revision=${{ github.sha }}
+            io.speedfaster.component=risk
+            io.speedfaster.api=${{ needs.plan.outputs.api }}
+            io.speedfaster.state=${{ needs.plan.outputs.state }}
+            io.speedfaster.ops.version=${{ needs.plan.outputs.ops }}
           cache-from: type=gha,scope=sf-risk
           cache-to: type=gha,scope=sf-risk,mode=max
 
-      - name: Test the published digest
-        env:
-          RISK_DIGEST: ${{ steps.risk.outputs.digest }}
-        run: |
-          [[ "$RISK_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker run --rm --network none "$OWNER/sf-risk@$RISK_DIGEST" node --test
-
-      - name: Publish New API with an exact risk image reference
+      - name: Publish independent New API image
+        if: needs.plan.outputs.app == 'true'
         id: app
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
-          push: true
+          outputs: type=registry,oci-mediatypes=true
           tags: ${{ env.OWNER }}/new-api-speed:${{ env.TAG }}
           labels: |
             org.opencontainers.image.source=https://github.com/speedxcc/new-api-speed
             org.opencontainers.image.revision=${{ github.sha }}
-            io.speedfaster.risk.digest=${{ steps.risk.outputs.digest }}
-            io.speedfaster.ops.version=1
+            io.speedfaster.component=app
+            io.speedfaster.api=${{ needs.plan.outputs.api }}
+            io.speedfaster.ops.version=${{ needs.plan.outputs.ops }}
           cache-from: type=gha,scope=new-api-speed
           cache-to: type=gha,scope=new-api-speed,mode=max
 
       - name: Verify the published pair and record immutable references
         env:
+          APP_BASE: ${{ needs.plan.outputs.app_base }}
+          RISK_BASE: ${{ needs.plan.outputs.risk_base }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           RISK_DIGEST: ${{ steps.risk.outputs.digest }}
         run: |
@@ -99,3 +128,5 @@ jobs:
           name: manifest-${{ env.RC }}
           path: ${{ runner.temp }}/candidate.json
           if-no-files-found: error
+      - name: Advance the channel after saving the candidate
+        run: python3 scripts/ghcr-release.py publish
