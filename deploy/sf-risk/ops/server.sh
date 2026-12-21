@@ -187,10 +187,9 @@ case "${1:-update}" in
     deploy)
         shift
         if managed; then
-            [[ $# -eq 0 ]] || die "Use the configured source branch for managed releases"
-            risk update
+            risk update "$@"
         else
             do_deploy "$@"
         fi ;;
-    *) die "deploy.sh [install | update | plan | backup | restore <file> | rollback | status | healthcheck]" ;;
+    *) die "deploy.sh [install [SHA] | update [SHA] | plan | backup | restore <file> | rollback | status | healthcheck]" ;;
 esac

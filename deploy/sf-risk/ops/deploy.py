@@ -10,7 +10,6 @@ import secrets
 import subprocess as sp
 import sys
 import tarfile
-import tempfile
 import time
 
 OPS = Path(__file__).resolve().parent
@@ -61,7 +60,6 @@ def settings():
     for k in ('project','service','app_network','sub_network','sub_host','pg_host','pg_database','operator'):
         require(re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*', c[k]), 'Invalid '+k)
     require(re.fullmatch('[a-z0-9][a-z0-9_-]*',c['project']) and c['service'] not in EXTRAS,'Invalid Compose project or service')
-    require(re.fullmatch('[A-Za-z0-9][A-Za-z0-9_./-]*',c['branch']) and '..' not in c['branch'],'Invalid branch')
     require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9:._/@-]+',c['nginx_image']),'Invalid nginx image')
     require(Path(c['compose']).is_absolute() and Path(c['compose']).is_file(),'Missing original Compose file')
     require(c['channels'] and all(type(n) is int and 0<n<2**53 for n in c['channels']+[c['shared_user_id'],c['shared_key_id']]),'Missing channel or upstream IDs')
@@ -76,6 +74,39 @@ def settings():
     require(len(s['SF_RISK_SECRET'])>=32 and s['OPERATOR_PW'] and s['READER_PW'],'Fill required secrets')
     require(bool(s['SF_SUB_ADMIN_EMAIL'])==bool(s['SF_SUB_ADMIN_PASSWORD']),'Configure both optional Sub2API fields')
     return c
+
+
+REVISION = 'org.opencontainers.image.revision'
+
+
+def pull_image(ref):
+    docker('pull', '--quiet', ref, timeout=1200)
+    # Inspect only the ID and labels. Never print a container environment.
+    fmt = '{{.Id}} {{json .Config.Labels}}'
+    result = docker('image', 'inspect', '--format', fmt, ref, capture=True)
+    image_id, labels = result.split(' ', 1)
+    require(re.fullmatch(r'sha256:[a-f0-9]{64}', image_id), 'Invalid Docker image ID')
+    return image_id, json.loads(labels) or {}
+
+
+def pull_pair(c, revision=None):
+    base = c['image_owner']
+    require(base in ('ghcr.io/speedxcc', '127.0.0.1:15050/speedxcc'), 'Unknown image owner')
+    require(c['release_channel'] in ('risk-stable', 'risk-dev'), 'Unknown release channel')
+    if revision is not None:
+        require(re.fullmatch('[a-f0-9]{40}', revision), 'Specify a full 40-character Git SHA')
+    tag = 'sha-' + revision if revision is not None else c['release_channel']
+    app_id, labels = pull_image(base + '/new-api-speed:' + tag)
+    rev = labels.get(REVISION, '')
+    require(re.fullmatch('[a-f0-9]{40}', rev) and (revision is None or rev == revision),
+            'New API revision missing or unexpected')
+    require(labels.get('io.speedfaster.ops.version') == '1', 'Incompatible deployment tools')
+    digest = labels.get('io.speedfaster.risk.digest', '')
+    require(re.fullmatch(r'sha256:[a-f0-9]{64}', digest), 'Invalid risk digest')
+    # An alias can move while we deploy. Never resolve a second floating tag.
+    risk_id, risk_labels = pull_image(base + '/sf-risk@' + digest)
+    require(risk_labels.get(REVISION) == rev, 'New API and risk revisions differ')
+    return dict(revision=rev, app_id=app_id, risk_id=risk_id, risk_digest=digest)
 
 
 def overlay(c, release, app, risk):
@@ -220,10 +251,9 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             execute('node','-e',"require('fs').rmSync(process.argv[1],{recursive:true})",folder)
             tmp.unlink(missing_ok=True)
 
-    def stage(self,old_image):
-        rev=run('git','-C',ROOT,'rev-parse','HEAD',capture=True)
-        require(re.fullmatch('[a-f0-9]{40}',rev),'Invalid revision')
-        require(run('git','-C',ROOT,'branch','--show-current',capture=True)==self.c['branch'],'Wrong source branch')
+    def stage(self,old_image,revision=None):
+        pair=pull_pair(self.c,revision)
+        rev=pair['revision']
         version=rev[:12]+'-'+secrets.token_hex(4)
         release=STORE/version
         release.mkdir()
@@ -231,15 +261,10 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         app=prefix+'-newapi:'+version
         risk=prefix+'-risk:'+version
         print('Staging',version,flush=True)
-        # Use a clean committed snapshot. Local .env, working files and untracked scripts are excluded.
-        with tempfile.TemporaryDirectory(dir=STORE) as temp:
-            archive=Path(temp)/'source.tar'
-            run('git','-C',ROOT,'archive','--format=tar','-o',archive,rev)
-            run('tar','-xf',archive,'-C',temp)
-            archive.unlink()
-            for tag,src in [(risk,Path(temp)/'deploy/sf-risk'),(app,Path(temp))]:
-                docker('build','--label','org.opencontainers.image.revision='+rev,'-t',tag,src,timeout=5400)
-            docker('run','--rm','--network','none',risk,'node','--test',timeout=90)
+        docker('image','tag',pair['app_id'],app)
+        docker('image','tag',pair['risk_id'],risk)
+        save(release/'images.json',pair)
+        docker('run','--rm','--network','none',risk,'node','--test',timeout=90)
         save(release/'overlay.json',overlay(self.c,release,app,risk))
         # Before touching New API, verify the reader's actual access to the audit view.
         docker('run','--rm','--network',self.c['sub_network'],'-e','READER_PW',
@@ -306,7 +331,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             raise
         print('Active:',v)
 
-    def execute(self,cmd):
+    def execute(self,cmd,revision=None):
         if cmd=='init-db':
             return self.init_db()
         if self.pending.exists():
@@ -324,6 +349,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         img=self.preflight()
         if cmd=='plan':
             docker('image','inspect','--format','{{.Id}}',self.c['nginx_image'],capture=True)
+            print('Images:', self.c['image_owner'], self.c['release_channel'])
             print('Target:',self.identity,'active:',active,'previous:',self.state['previous'])
             return
         if cmd=='rollback':
@@ -336,7 +362,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             require(prev,'No earlier managed release')
             return self.switch(prev)
         require((cmd=='install')==(not active),'Use install once, then update')
-        self.switch(self.stage(img))
+        self.switch(self.stage(img,revision))
 
 
 LEGACY_SIGNATURE='21129986d9b9a09e9f5ad8f7f685664864574eaa597e97901932008cac87a19e'
@@ -392,7 +418,10 @@ def main():
     os.umask(0o077)
     arg=argparse.ArgumentParser()
     arg.add_argument('command',choices=['init','attach','detach','init-db','plan','install','update','backup','rollback','healthcheck'])
-    cmd=arg.parse_args().command
+    arg.add_argument('revision',nargs='?')
+    args=arg.parse_args()
+    cmd=args.command
+    require(args.revision is None or cmd in ('install','update'),'Unexpected revision')
     if cmd=='init':
         require(ROOT not in CONFIG.parents and not CONFIG.exists(),'Choose a new file outside the checkout')
         CONFIG.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -409,7 +438,7 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if cmd in ('attach','detach'):
             return integrate(cmd,cfg)
-        Deploy(cfg).execute(cmd)
+        Deploy(cfg).execute(cmd,args.revision)
 
 
 if __name__=='__main__':

@@ -1,6 +1,7 @@
 {
   "health_url": "http://127.0.0.1:3000/api/status",
-  "branch": "feature/sub2api-risk-control",
+  "image_owner": "ghcr.io/speedxcc",
+  "release_channel": "risk-stable",
   "project": "newapi_xjh4",
   "compose": "/www/dk_project/dk_app/newapi/newapi_xjh4/docker-compose.yml",
   "service": "new-api",

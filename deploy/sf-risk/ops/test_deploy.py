@@ -18,6 +18,41 @@ class DeploymentTests(unittest.TestCase):
         self.c['secrets']['OPERATOR_PW'] = 'test-operator-only'
         self.c['secrets']['READER_PW'] = 'test-reader-only'
 
+    def test_pull_by_digest_from_one_channel(self):
+        revision = 'b' * 40
+        digest = 'sha256:' + 'c' * 64
+        labels = {deploy.REVISION: revision, 'io.speedfaster.risk.digest': digest,
+                  'io.speedfaster.ops.version': '1'}
+        with patch.object(deploy, 'pull_image', side_effect=[
+                ('app', labels), ('risk', {deploy.REVISION: revision})]) as pull:
+            result = deploy.pull_pair(self.c)
+            self.assertEqual([c.args[0] for c in pull.call_args_list], [
+                'ghcr.io/speedxcc/new-api-speed:risk-stable',
+                'ghcr.io/speedxcc/sf-risk@' + digest])
+            self.assertEqual(result, dict(app_id='app', risk_id='risk', revision=revision, risk_digest=digest))
+
+    def test_reject_bad_release_before_switch(self):
+        rev = '1' * 40
+        labels = {deploy.REVISION: rev, 'io.speedfaster.risk.digest': 'sha256:' + 'a' * 64,
+                  'io.speedfaster.ops.version': '1'}
+        for changed, expected in [({deploy.REVISION: '0' * 40}, 'revision'),
+                                  ({'io.speedfaster.ops.version': '2'}, 'Incompatible'),
+                                  ({'io.speedfaster.risk.digest': 'latest'}, 'digest'),
+                                  ({}, 'revisions differ')]:
+            with self.subTest(expected=expected), patch.object(deploy, 'pull_image', side_effect=[
+                    ('app', {**labels, **changed}), ('risk', {deploy.REVISION: '2' * 40})]) as pull:
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    deploy.pull_pair(self.c, rev)
+                self.assertEqual(pull.call_args_list[0].args[0], 'ghcr.io/speedxcc/new-api-speed:sha-' + rev)
+
+    def test_no_pull_for_untrusted_references(self):
+        with patch.object(deploy, 'pull_image') as pull:
+            for opts, version in [({}, 'latest'), ({}, 'abc1234'), ({'release_channel': 'latest'}, None),
+                                  ({'image_owner': 'example.org/speedxcc'}, None)]:
+                with self.assertRaises(RuntimeError):
+                    deploy.pull_pair({**self.c, **opts}, version)
+            pull.assert_not_called()
+
     def test_overlay_is_scoped_and_does_not_store_passwords(self):
         current = deploy.overlay(self.c, self.path, 'app:v', 'risk:v')
         services = current['services']
