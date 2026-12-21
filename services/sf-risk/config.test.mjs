@@ -36,6 +36,22 @@ test('saving only verified fields updates the live scanner and persists across r
     assert.deepEqual(loadPolicy(original,allowed,path),saved)
   }finally{unlinkSync(path);rmdirSync(dir)}
 })
+test('an older admin client can edit a policy without resetting graduated penalties',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'sf-policy-'))
+  const path=join(dir,'policy.json')
+  try{
+    loadPolicy(original,allowed,path)
+    const penalties={tiered:true,temporaryAt:3,minutes:60}
+    const saved=savePolicy({...valid,...penalties,threshold:5},allowed,1,path)
+    const legacyEdit={...valid,threshold:5,hours:48,version:saved.version}
+    savePolicy(legacyEdit,allowed,1,path)
+    const live=loadPolicy(original,allowed,path)
+    assert.equal(live.hours,48)
+    assert.equal(live.tiered,true)
+    assert.equal(live.temporaryAt,3)
+    assert.equal(live.minutes,60)
+  }finally{unlinkSync(path);rmdirSync(dir)}
+})
 test('private control endpoint refuses missing or wrong service identity',async()=>{
  const secret='a'.repeat(64)
  const app=startAdmin({secret,report:async()=>({ok:true}),targets:allowed,port:0,host:'127.0.0.1'})
