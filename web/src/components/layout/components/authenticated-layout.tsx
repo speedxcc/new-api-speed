@@ -16,13 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+
 import { CommandMenu } from '@/components/command-menu'
 import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
+import { api } from '@/lib/api'
 import { getCookie } from '@/lib/cookies'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -31,6 +36,30 @@ import { AppSidebar } from './app-sidebar'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
+}
+
+function AccountWarning() {
+  const user = useAuthStore((s) => s.auth.user)
+  const { t } = useTranslation()
+  const { data } = useQuery({
+    queryKey: ['risk-warning', user?.id],
+    enabled: user?.role === ROLE.USER,
+    queryFn: async () =>
+      (await api.get<{ data: { warning: boolean } }>('/api/user/risk-warning'))
+        .data.data.warning,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 30000,
+  })
+  if (!data) return null
+  return (
+    <div
+      role='alert'
+      className='border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm'
+    >
+      {t('A request was blocked. Further violations may suspend your account.')}
+    </div>
+  )
 }
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
@@ -55,6 +84,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
                 'peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
               )}
             >
+              <AccountWarning />
               {props.children ?? <AnimatedOutlet />}
             </SidebarInset>
           </div>

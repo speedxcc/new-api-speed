@@ -31,6 +31,7 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { change, valid, type Decision, type Policy, type Report } from './api'
+import { Stages } from './suspensions'
 
 type Props = {
   mode: 'rules' | 'policy'
@@ -194,7 +195,7 @@ export function Editor({
                   <label htmlFor={k} className='text-sm'>
                     {k === 'hours'
                       ? t('Window in hours (1–168)')
-                      : t('Strikes (2–100)')}
+                      : t('Permanent threshold (2–100)')}
                   </label>
                   <Input
                     id={k}
@@ -208,11 +209,7 @@ export function Editor({
                 </div>
               ))}
             </div>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Only unique, verified requests count. Suspensions require manual release.'
-              )}
-            </p>
+            <Stages policy={p} set={update} busy={busy} />
           </div>
           <div className='bg-card space-y-3 rounded-xl border p-5'>
             <h3 className='font-semibold'>{t('Eligible users')}</h3>

@@ -56,13 +56,20 @@ import {
 import { Editor } from './editor'
 import { Events, History } from './events'
 import { NativeKeywords } from './keywords'
+import { BanOptions, Suspensions } from './suspensions'
 
-export function RiskCenter() {
+export function SuspensionPage() {
+  return <RiskCenter management />
+}
+
+export function RiskCenter({
+  management = false,
+}: { management?: boolean } = {}) {
   const { t } = useTranslation()
   const query = useQuery({
     queryKey: riskKey,
     queryFn: report,
-    refetchInterval: 15000,
+    refetchInterval: management ? 5000 : 15000,
     retry: 1,
   })
   const r = query.data
@@ -75,7 +82,7 @@ export function RiskCenter() {
     <SectionPageLayout>
       <SectionPageLayout.Title>
         <span className='inline-flex items-center gap-3'>
-          {t('Risk center')}
+          {management ? t('Suspension management') : t('Risk center')}
           {r && (
             <Badge
               variant='outline'
@@ -110,21 +117,39 @@ export function RiskCenter() {
             onRetry={() => void query.refetch()}
           />
         )}
-        {r && <Panel report={r} offline={query.isError} />}
+        {r && (
+          <Panel management={management} report={r} offline={query.isError} />
+        )}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )
 }
-function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
+function Panel({
+  report: r,
+  offline,
+  management,
+}: {
+  report: Report
+  offline: boolean
+  management: boolean
+}) {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const [tab, setTab] = useState('events')
+  const [tab, setTab] = useState(management ? 'suspensions' : 'events')
   const [edit, setEdit] = useState<Policy | null>(null)
   const [op, setOp] = useState<Decision | 'config' | null>(null)
   const verify = useSecureVerification()
   const policy = edit ?? draft(r.policy)
   const dirty = JSON.stringify(policy) !== JSON.stringify(draft(r.policy))
   const stale = edit !== null && edit.version !== r.policy.version
+  const banning = op && op !== 'config' && op.action === 'ban' ? op : null
+  const duration = banning?.minutes ?? 0
+  const invalidBan =
+    !!banning &&
+    (!Number.isInteger(duration) ||
+      duration < 0 ||
+      duration > 525600 ||
+      (!banning.trace && !banning.note?.trim()))
   const metrics = [
     {
       name: t('Blocked · 24h'),
@@ -210,29 +235,32 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
     },
   })
   const busy = mutate.isPending || offline
-  const decide = (x: Decision) => setOp(x)
+  const decide = (x: Decision) =>
+    setOp(x.action === 'ban' ? { minutes: r.policy.minutes ?? 1440, ...x } : x)
   return (
     <div className='space-y-5'>
-      <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
-        {metrics.map((m) => (
-          <div
-            key={m.name}
-            className='bg-card flex items-center gap-3 rounded-xl border p-3 sm:p-4'
-          >
-            <span
-              className={`hidden size-10 shrink-0 place-items-center rounded-xl sm:grid ${m.color}`}
+      {!management && (
+        <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
+          {metrics.map((m) => (
+            <div
+              key={m.name}
+              className='bg-card flex items-center gap-3 rounded-xl border p-3 sm:p-4'
             >
-              <m.icon className='size-5' />
-            </span>
-            <div>
-              <div className='text-muted-foreground text-xs'>{m.name}</div>
-              <strong className='text-2xl font-semibold tabular-nums'>
-                {formatNumber(m.value)}
-              </strong>
+              <span
+                className={`hidden size-10 shrink-0 place-items-center rounded-xl sm:grid ${m.color}`}
+              >
+                <m.icon className='size-5' />
+              </span>
+              <div>
+                <div className='text-muted-foreground text-xs'>{m.name}</div>
+                <strong className='text-2xl font-semibold tabular-nums'>
+                  {formatNumber(m.value)}
+                </strong>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       <div className='bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-3 text-sm'>
         <Badge variant={r.policy.enabled ? 'default' : 'secondary'}>
           {r.policy.enabled ? t('Automatic suspension') : t('Review only')}
@@ -243,6 +271,15 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
             hours: r.policy.hours,
           })}
         </span>
+        {r.policy.tiered && (
+          <Badge variant='outline'>
+            {t('Graduated penalties')} ·{' '}
+            {t('At {{n}} strikes · {{m}} minutes', {
+              n: r.policy.temporaryAt,
+              m: r.policy.minutes,
+            })}
+          </Badge>
+        )}
         <span className='text-muted-foreground'>
           {t('Channels')} {r.channels.join(' / ')}
         </span>
@@ -258,9 +295,17 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
       >
         <div className='overflow-x-auto'>
           <TabsList variant='line'>
-            <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
-            <TabsTrigger value='rules'>{t('Detection rules')}</TabsTrigger>
-            <TabsTrigger value='keywords'>{t('Sub2API keywords')}</TabsTrigger>
+            {management ? (
+              <TabsTrigger value='suspensions'>{t('Accounts')}</TabsTrigger>
+            ) : (
+              <>
+                <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
+                <TabsTrigger value='rules'>{t('Detection rules')}</TabsTrigger>
+                <TabsTrigger value='keywords'>
+                  {t('Sub2API keywords')}
+                </TabsTrigger>
+              </>
+            )}
             <TabsTrigger value='policy'>{t('Suspension policy')}</TabsTrigger>
             <TabsTrigger value='history'>{t('Action history')}</TabsTrigger>
           </TabsList>
@@ -288,6 +333,11 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
               {t('Save changes')}
             </Button>
           </div>
+        )}
+        {management && (
+          <TabsContent value='suspensions'>
+            <Suspensions r={r} busy={busy} decide={decide} />
+          </TabsContent>
         )}
         <TabsContent value='events'>
           <Events report={r} busy={busy} decide={decide} />
@@ -321,20 +371,29 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
         desc={
           op === 'config' ? (
             t(
-              'Apply both tabs now? Existing strikes within the new window can trigger suspension immediately.'
+              'Apply the policy? Existing strikes can trigger suspension immediately. Current suspensions keep their deadlines.'
             )
           ) : (
             <span className='break-all'>
-              {t('User')} #{op?.uid || '—'} · {op?.trace}
+              {t('User')} #{op?.uid || '—'}{' '}
+              {r.targets.find((u) => u.uid === op?.uid)?.name} · {op?.trace}
             </span>
           )
         }
+        disabled={busy || invalidBan}
         handleConfirm={() => {
-          if (op && !busy) mutate.mutate(op)
+          if (op && !busy && !invalidBan) mutate.mutate(op)
         }}
         isLoading={mutate.isPending}
-        destructive={op !== null && op !== 'config' && op.action === 'ban'}
-      />
+        destructive={!!banning}
+      >
+        {banning && <BanOptions op={banning} set={setOp} busy={busy} />}
+        {op && op !== 'config' && op.action === 'release' && (
+          <p className='text-sm'>
+            {t('Manual release clears all strikes and escalation progress.')}
+          </p>
+        )}
+      </ConfirmDialog>
       <SecureVerificationDialog {...verify.dialogProps} />
     </div>
   )

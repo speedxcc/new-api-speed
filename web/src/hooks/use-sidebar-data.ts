@@ -32,6 +32,7 @@ import {
   ServerCog,
   Settings,
   ShieldAlert,
+  ShieldBan,
   ShieldCheck,
   Ticket,
   User,
@@ -163,6 +164,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Risk center'),
             url: '/risk-center',
             icon: ShieldAlert,
+            requiredRole: ROLE.SUPER_ADMIN,
+          },
+          {
+            title: t('Suspension management'),
+            url: '/suspensions',
+            icon: ShieldBan,
             requiredRole: ROLE.SUPER_ADMIN,
           },
           {

@@ -20,6 +20,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 export type Policy = {
+  tiered?: boolean
+  temporaryAt?: number
+  minutes?: number
   version: number
   enabled: boolean
   hours: number
@@ -40,6 +43,8 @@ export type EventRow = {
   channel: number | null
 }
 export type Decision = {
+  minutes?: number
+  note?: string
   action: 'ban' | 'dismiss' | 'release'
   uid: number
   trace: string
@@ -51,6 +56,9 @@ export type Report = {
       actor: number
       time: number
       edited: string[]
+      tiered?: boolean
+      temporaryAt?: number
+      minutes?: number
       enabled: boolean
       hours: number
       threshold: number
@@ -59,8 +67,27 @@ export type Report = {
   guardVersion: number
   now: number
   heartbeat: number
-  targets: Array<{ uid: number; name: string; strikes: number }>
-  holds: Array<{ uid: number; stage: string; trace: string }>
+  targets: Array<{
+    uid: number
+    name: string
+    strikes: number
+    trace?: string
+    warning?: boolean
+    carry?: number
+  }>
+  holds: Array<{
+    uid: number
+    stage: string
+    trace: string
+    channel?: number
+    started?: number
+    expires?: number
+    manual?: number
+    note?: string
+    source?: string
+    front?: string
+    model?: string
+  }>
   stats: { total: number; guard: number; users: number }
   events: EventRow[]
   keywordChanges?: Array<{
@@ -74,6 +101,9 @@ export type Report = {
   actions: Array<{
     id: number
     uid: number | null
+    minutes?: number
+    note?: string
+    automatic?: number
     kind: string
     time: number
     trace: string | null
@@ -122,9 +152,21 @@ export async function change<T>(
 }
 export function draft(p: Policy): Policy {
   const { version, enabled, hours, threshold, groups, phrases, users } = p
-  return { version, enabled, hours, threshold, groups, phrases, users }
+  return {
+    version,
+    enabled,
+    hours,
+    threshold,
+    groups,
+    phrases,
+    users,
+    tiered: p.tiered ?? false,
+    temporaryAt: p.temporaryAt ?? 2,
+    minutes: p.minutes ?? 1440,
+  }
 }
 export function valid(p: Policy) {
+  const { temporaryAt = 2, minutes = 1440 } = p
   const words = p.phrases.map((s) =>
     s
       .normalize('NFKC')
@@ -132,6 +174,13 @@ export function valid(p: Policy) {
       .replaceAll(/[\p{Cf}\p{Z}\s]/gu, '')
   )
   return (
+    Number.isInteger(temporaryAt) &&
+    temporaryAt >= 2 &&
+    temporaryAt <= 99 &&
+    (!p.tiered || temporaryAt < p.threshold) &&
+    Number.isInteger(minutes) &&
+    minutes >= 1 &&
+    minutes <= 525600 &&
     Number.isInteger(p.threshold) &&
     p.threshold >= 2 &&
     p.threshold <= 100 &&

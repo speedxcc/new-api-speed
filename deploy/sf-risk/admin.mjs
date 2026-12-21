@@ -3,7 +3,7 @@ import {timingSafeEqual} from 'node:crypto'
 import {validate} from './config.mjs'
 import {classify} from './rules.mjs'
 
-export function startAdmin({secret,report,update,targets,decide,keywords,port=8091,host}){
+export function startAdmin({secret,report,update,targets,decide,warning,keywords,port=8091,host}){
   if(!secret||secret.length<32)throw Error('invalid_admin_key')
   const expected=Buffer.from(secret)
   const server=http.createServer(async(req,res)=>{
@@ -13,6 +13,7 @@ export function startAdmin({secret,report,update,targets,decide,keywords,port=80
     if(!Number.isSafeInteger(actor)||actor<1||key.length!==expected.length||!timingSafeEqual(key,expected))return res.writeHead(403).end()
     try{
       const route=req.method+' '+req.url
+      if(route==='GET /warning')return reply({success:true,data:{warning:warning(actor)}})
       if(route==='GET /report')return reply({success:true,data:await report()})
       if(route==='GET /keywords')return reply({success:true,data:await keywords.read()})
       if(req.headers['content-type']!=='application/json')return res.writeHead(415).end()

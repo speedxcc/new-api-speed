@@ -22,9 +22,27 @@ var riskClient = &http.Client{
 }
 
 type riskDecision struct {
-	Action string `json:"action"`
-	UserID int    `json:"uid"`
-	Trace  string `json:"trace"`
+	Action  string `json:"action"`
+	UserID  int    `json:"uid"`
+	Trace   string `json:"trace"`
+	Minutes int    `json:"minutes"`
+	Note    string `json:"note"`
+}
+
+// RiskWarning only returns a flag for the logged-in account. No client-supplied identity.
+func RiskWarning(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	secret := os.Getenv("SF_RISK_SECRET")
+	if len(secret) < 32 {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"warning": false}})
+		return
+	}
+	riskRequest(c, secret, id.UserID, "/warning", nil, 1024)
 }
 
 // RiskCenter is registered only on explicitly listed RootAuth routes.
@@ -104,14 +122,18 @@ func RiskCenter(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), method, "http://risk:8091"+path, bytes.NewReader(body))
+	riskRequest(c, secret, id.UserID, path, body, responseLimit)
+}
+
+func riskRequest(c *gin.Context, secret string, actor int, path string, body []byte, responseLimit int64) {
+	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, "http://risk:8091"+path, bytes.NewReader(body))
 	if err != nil {
 		c.AbortWithStatus(http.StatusBadGateway)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Risk-Secret", secret)
-	req.Header.Set("X-Risk-Actor", strconv.Itoa(id.UserID))
+	req.Header.Set("X-Risk-Actor", strconv.Itoa(actor))
 	res, err := riskClient.Do(req)
 	if err != nil {
 		c.AbortWithStatus(http.StatusBadGateway)

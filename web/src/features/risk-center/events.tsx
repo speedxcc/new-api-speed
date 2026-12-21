@@ -268,12 +268,16 @@ export function History({ report: r }: { report: Report }) {
   const kinds: Record<string, string> = {
     enable: t('Enable user'),
     disable: t('Disable user'),
+    warn: t('Warning'),
     dismiss: t('Dismiss event'),
   }
   const fields: Record<string, string> = {
     enabled: t('Automatic suspension'),
     users: t('Eligible users'),
     threshold: t('Threshold'),
+    tiered: t('Graduated penalties'),
+    temporaryAt: t('Temporary threshold'),
+    minutes: t('minutes'),
     hours: t('Window'),
     groups: t('Guard rules'),
     phrases: t('Custom phrases'),
@@ -301,13 +305,25 @@ export function History({ report: r }: { report: Report }) {
           {
             id: 'threshold',
             header: t('Suspension policy'),
-            cell: (x) =>
-              x.enabled
-                ? t('{{count}} strikes in {{hours}} h', {
+            cell: (x) => {
+              if (!x.enabled) return t('Review only')
+              return (
+                <div>
+                  {t('{{count}} strikes in {{hours}} h', {
                     count: x.threshold,
                     hours: x.hours,
-                  })
-                : t('Review only'),
+                  })}
+                  {x.tiered && (
+                    <div className='text-muted-foreground'>
+                      {t('At {{n}} strikes · {{m}} minutes', {
+                        n: x.temporaryAt,
+                        m: x.minutes,
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            },
           },
         ]}
       />
@@ -359,7 +375,22 @@ export function History({ report: r }: { report: Report }) {
           {
             id: 'action',
             header: t('Action'),
-            cell: (x) => kinds[x.kind] ?? x.kind,
+            cell: (x) => {
+              if (x.kind === 'disable') {
+                return x.minutes
+                  ? `${t('Temporary suspension')} · ${x.minutes} ${t('minutes')}`
+                  : t('Permanent suspension')
+              }
+              if (x.kind === 'enable' && x.automatic) {
+                return t('Automatic release')
+              }
+              return kinds[x.kind] ?? x.kind
+            },
+          },
+          {
+            id: 'reason',
+            header: t('Reason'),
+            cell: (x) => <span className='break-all'>{x.note || '—'}</span>,
           },
           {
             id: 'trace',

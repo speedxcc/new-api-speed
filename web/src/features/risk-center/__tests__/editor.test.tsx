@@ -28,6 +28,7 @@ import { api } from '@/lib/api'
 import { type Report, type Policy, valid, parseKeywords } from '../api'
 import { Editor } from '../editor'
 import { Events } from '../events'
+import { Suspensions } from '../suspensions'
 
 const policy: Policy = {
   enabled: true,
@@ -142,4 +143,46 @@ test('native keywords handle pasted lists without Guard normalization', () => {
   expect(parseKeywords('Foo\nfOO').invalid).toBe(true)
   expect(parseKeywords('🦊'.repeat(200)).invalid).toBe(false)
   expect(parseKeywords('X'.repeat(201)).invalid).toBe(true)
+})
+
+test('graduated penalties require ordered steps and a finite timeout', () => {
+  const sample = { ...policy, tiered: true, temporaryAt: 2, minutes: 1440 }
+  expect(valid(sample)).toBe(true)
+  for (const patch of [
+    { temporaryAt: 3 },
+    { minutes: -1 },
+    { minutes: 0 },
+    { minutes: 525601 },
+    { temporaryAt: 1 },
+    { minutes: 2.5 },
+  ]) {
+    expect(valid({ ...sample, ...patch })).toBe(false)
+  }
+})
+test('management uses the confirmed case reference and filters users', async () => {
+  const user = userEvent.setup()
+  const decide = vi.fn()
+  const held = {
+    uid: 15,
+    stage: 'disabled',
+    trace: 'hold-id',
+    expires: 120,
+    started: 60,
+    note: 'example',
+  }
+  render(
+    <Suspensions
+      r={{ ...report, holds: [held] }}
+      busy={false}
+      decide={decide}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Enable user' }))
+  expect(decide).toHaveBeenCalledWith({
+    action: 'release',
+    trace: 'hold-id',
+    uid: 15,
+  })
+  await user.type(screen.getByRole('textbox'), 'unrelated')
+  expect(screen.queryByText('riskcase')).not.toBeInTheDocument()
 })

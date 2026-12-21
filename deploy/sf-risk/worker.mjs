@@ -1,3 +1,4 @@
+import {enforcement} from './enforcement.mjs'
 import {loadPolicy,savePolicy} from './config.mjs'
 import {startAdmin} from './admin.mjs'
 import {labClient,keywordService} from './keywords.mjs'
@@ -21,46 +22,8 @@ const reason=e=>/^(?:api_[a-z]+_\d+|invalid_action|operator_verification|no_proo
 const pgPool=new pg.Pool({host:'db',database:'sublab',user:'risk_reader',password:env.READER_PW,max:1,
   connectionTimeoutMillis:4000,statement_timeout:5000,idleTimeoutMillis:15000})
 pgPool.on('error',()=>log('postgres_disconnected',{}))
-const count=uid=>one("SELECT COUNT(*) n FROM events WHERE uid=? AND status='strike' AND time>=?",uid,cutoff(now(),hours)).n
-
-async function action(uid,kind,trace,manual,actor=0){
-  if(!targets.has(uid))throw Error('not_allowed')
-  const user=await getUser(uid)
-  const disable=kind==='disable'
-  if(user.id!==uid||!eligible(user,targets)||user.status!==(disable?1:2))throw Error('not_eligible')
-  const id=tx(()=>{
-    if(disable){
-      if(!policy.users.includes(uid))throw Error('not_allowed')
-      if(!one("SELECT 1 FROM events WHERE uid=? AND trace=? AND status='strike' AND time>=?",uid,trace,cutoff(now(),hours)))throw Error('no_strike')
-      if(!manual&&(!enabled||count(uid)<threshold))throw Error('state_changed')
-      if(!run("INSERT OR IGNORE INTO holds VALUES(?,?,'disabling')",uid,trace).changes)throw Error('review_required')
-    }else{
-      if(!run("UPDATE holds SET stage='enabling' WHERE uid=? AND stage='disabled'",uid).changes)throw Error('not_owned')
-    }
-    const actionID=run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,?,?,?,'pending')",uid,kind,now(),trace).lastInsertRowid
-    run('INSERT INTO operators VALUES(?,?)',actionID,actor)
-    return actionID
-  })
-  try{
-    await manage(uid,kind)
-    tx(()=>{
-      if(disable)run("UPDATE holds SET stage='disabled' WHERE uid=?",uid)
-      else{
-        run("UPDATE events SET status='archived' WHERE uid=? AND status='strike'",uid)
-        run('DELETE FROM holds WHERE uid=?',uid)
-      }
-      run("UPDATE actions SET result='ok',time=? WHERE id=?",now(),id)
-    })
-    log('action',{uid,kind,result:'ok'})
-  }catch(err){
-    // A timeout can occur after the server commits. Never replay an uncertain operation.
-    tx(()=>{
-      run("UPDATE holds SET stage='review' WHERE uid=?",uid)
-      run('UPDATE actions SET result=? WHERE id=?',reason(err),id)
-    })
-    throw err
-  }
-}
+const {action,expire,enforce,warning,progress,holds}=enforcement({db,targets,current:()=>policy,getUser,manage,now,log,reason})
+const count=uid=>progress(uid).strikes
 
 async function handle(e){
   const page=await lookup(e.trace)
@@ -98,12 +61,7 @@ async function tick(){
       if(err.message!=='missing_log')log('lookup_error',{reason:reason(err)})
     }
   }
-  if(enabled)for(const uid of policy.users){
-    if(count(uid)<threshold||one("SELECT 1 FROM holds WHERE uid=?",uid))continue
-    const last=one("SELECT trace FROM events WHERE uid=? AND status='strike' ORDER BY time DESC LIMIT 1",uid)
-    try{await action(uid,'disable',last.trace,false)}
-    catch(err){log('manual_review',{uid,reason:reason(err)})}
-  }
+  if(enabled)await enforce()
   run("INSERT OR REPLACE INTO meta VALUES('heartbeat',?)",now())
 }
 
@@ -126,11 +84,11 @@ function dismiss(trace,actor){
   })
 }
 
-async function decide({action:kind,uid,trace},actor){
+async function decide({action:kind,uid,trace,minutes,note},actor){
   if(kind==='dismiss')return dismiss(trace,actor)
   if(!targets.has(uid))throw Error('not_allowed')
-  if(kind==='release')return action(uid,'enable',null,true,actor)
-  if(kind==='ban')return action(uid,'disable',trace,true,actor)
+  if(kind==='release')return action(uid,'enable',trace,true,actor)
+  if(kind==='ban')return action(uid,'disable',trace,true,actor,minutes,note)
   throw Error('not_allowed')
 }
 
@@ -141,10 +99,10 @@ async function report(){
     if(res.ok)guardVersion=Number(await res.text())
   }catch{/* dashboard still works when the scanner is unavailable */}
   return {policy,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
-    targets:[...targets].map(([uid,name])=>({uid,name,strikes:count(uid)})),
-    holds:all('SELECT * FROM holds'),channels,
+    targets:[...targets].map(([uid,name])=>({uid,name,...progress(uid),warning:warning(uid)})),
+    holds:holds(),channels,
     keywordChanges:all('SELECT * FROM keyword_changes ORDER BY id DESC LIMIT 30'),
-    actions:all('SELECT a.*,o.actor FROM actions a LEFT JOIN operators o ON a.id=o.action_id ORDER BY a.id DESC LIMIT 100'),
+    actions:all('SELECT a.*,o.actor,d.minutes,d.note,d.automatic FROM actions a LEFT JOIN operators o ON a.id=o.action_id LEFT JOIN action_details d ON a.id=d.id ORDER BY a.id DESC LIMIT 100'),
     events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500'),
     stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users, COUNT(CASE WHEN source='guard' THEN 1 END) guard FROM events WHERE time>=?",cutoff(now(),24))}
 }
@@ -153,9 +111,10 @@ async function main(){
   const [cmd='watch',arg]=process.argv.slice(2)
   if(cmd==='watch'){
     run("INSERT OR IGNORE INTO meta VALUES('since',?)",now())
-    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,keywords:keywordService(labClient(env),db)})
+    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,warning,keywords:keywordService(labClient(env),db)})
     log('policy',{enabled,threshold,hours,targets:[...targets.keys()]})
     for(;;){
+      try{await expire()}catch(err){log('expiry_error',{reason:reason(err)})}
       try{await tick()}catch(err){log('poll_error',{reason:reason(err)}); await sleep(4000)}
       await sleep(1500)
     }

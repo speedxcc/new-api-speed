@@ -209,6 +209,7 @@
 ### 3.17 风控中心
 
 - `src/features/risk-center` 通过 New API 的 `/api/risk-center` 读写配置。入口限超级管理员，手动封禁和解封复用 `SecureVerificationDialog`。内部服务密钥只保存在后端。
+- 独立封禁管理页 `/suspensions` 与风控中心复用策略与处置组件。到期时间由 worker 持久化和判定，前端只展示。普通用户警告只使用当前会话的布尔状态。
 - Sub2API 原生关键词独立使用 `/api/risk-center/keywords` 和单独的保存确认，不要通过前端传递上游凭据或回写整份审核配置。
 - Guard 规则与封禁策略共用版本号。后台刷新需保留未保存的修改，遇到版本冲突需提示重新加载。用 `bun run test src/features/risk-center` 验证编辑器，联调说明见 [本地风控服务](../deploy/sf-risk/README.md)。
 
