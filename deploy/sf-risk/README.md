@@ -49,6 +49,14 @@ proxy_next_upstream off;
 - 风险事件按时间倒序展示最近 500 条，支持按前台请求号、审计 ID、用户 ID、令牌编号和模型过滤。只显示事件元数据。上方 24 小时统计独立于计次时长，撤销不会抹去原始拦截事实。
 - 检测规则包含四个中英文规则组与自定义短语。任何归一化短语命中优先拦截。草稿试跑在服务内部执行，不调用模型，不产生风控事件。这里仅配置本机 Guard，Sub2API 关键词独立生效。
 - 在封禁策略中配置自动开关、窗口 1–168 小时、阈值 2–100 次和 TARGETS 范围内的账号。关闭自动封禁不影响请求拦截。窗口内仍有效的计次会参与更新后的判定，可能立即触发封禁。解封需要手动操作。共享上游自动封禁保持关闭。
-- 保存一次同时提交两个配置页。修改先在服务端校验，经版本检查后原子替换 /policy/settings.json。策略卷仅 risk 可写，guard 以只读方式加载。已保存值优先于初始环境默认值。不要在有策略时直接删除 TARGETS 中的账号，先在页面取消选中。策略历史保留 30 次字段摘要，处置记录列出最近 100 次。
+- Guard 检测规则和封禁策略共同保存。Sub2API 关键词使用独立保存按钮。修改先在服务端校验，经版本检查后原子替换 /policy/settings.json。策略卷仅 risk 可写，guard 以只读方式加载。已保存值优先于初始环境默认值。不要在有策略时直接删除 TARGETS 中的账号，先在页面取消选中。策略历史保留 30 次字段摘要，处置记录列出最近 100 次。
 - 不要公开 8090/8091，也不要把测试栈直接搬到生产。业务进程为单实例；没有做分布式写锁。管理接口、界面和服务需要一起部署到本机。
 - 检查指令包括 node --test（本目录），bun run test src/features/risk-center、bun check -b（web），以及根目录 Dockerfile 构建。身份验证设计参考 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。本地验证已覆盖角色拒绝、管理操作授权、证明重用拒绝、版本冲突和配置持久化，不代表完成安全认证。
+
+## Sub2API 原生关键词
+
+超级管理员进入「风控中心 → Sub2API 关键词」。页面在打开时读取当前列表，停留期间每 30 秒同步。每行一条，最多 10000 条，每条最多 200 个 Unicode 码点，去首尾空格、忽略空行、拒绝大小写重复。内嵌换行等无法安全往返的旧词表须先在原后台处理。清空须确认。启用范围、审核模式和模型过滤沿用原生设置，前置拦截和关键词模式须已启用。共享账号自动封禁开启时页面只读。
+
+New API 的 GET / PUT /api/risk-center/keywords 复用超级管理员会话校验。PUT 要求 JSON 和自定义请求头。risk 在隔离网内登录本机 sub2api:8080，读取 /api/v1/admin/risk-control/config 与 status，写入只提交 blocked_keywords，保存后回读核对。检测到版本变化时放弃修改，保留页面草稿。原生接口缺少原子条件写入，避免两个后台同时提交。写入结果不明时先重新读取，不自动重试。最近 30 条操作显示操作人、时间、条数变化和结果，不在操作记录保存词表。
+
+本机 risk 容器通过 SF_LAB_SUB_PASSWORD 使用合成管理员密码，登录地址与测试账号固定，访问令牌仅在进程内缓存，禁止跟随重定向。密码、令牌、审核服务凭据不返回给浏览器。原生管理员权限较广，实验网络使用 HTTP，仅用于本地内网。生产使用前需解决最小权限、凭据托管与传输加密。node --test 覆盖词表边界、并发与写入结果不明确等场景。

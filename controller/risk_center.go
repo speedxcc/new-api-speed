@@ -43,12 +43,16 @@ func RiskCenter(c *gin.Context) {
 	method := c.Request.Method
 	var path string
 	var body []byte
+	requestLimit, responseLimit := int64(32768), int64(2<<20)
+	if c.FullPath() == "/api/risk-center/keywords" {
+		requestLimit, responseLimit = 9<<20, 9<<20
+	}
 	if method != http.MethodGet {
 		if c.ContentType() != "application/json" || c.GetHeader("X-Risk-Request") != "1" {
 			c.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
-		raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 32768))
+		raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, requestLimit))
 		if err != nil {
 			c.AbortWithStatus(http.StatusRequestEntityTooLarge)
 			return
@@ -58,6 +62,8 @@ func RiskCenter(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/risk-center/report":
 		path = "/report"
+	case "/api/risk-center/keywords":
+		path = "/keywords"
 	case "/api/risk-center/config":
 		path = "/config"
 	case "/api/risk-center/preview":
@@ -112,8 +118,8 @@ func RiskCenter(c *gin.Context) {
 		return
 	}
 	defer res.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	if err != nil || res.StatusCode != http.StatusOK || len(payload) >= 2<<20 {
+	payload, err := io.ReadAll(io.LimitReader(res.Body, responseLimit))
+	if err != nil || res.StatusCode != http.StatusOK || int64(len(payload)) >= responseLimit {
 		c.AbortWithStatus(http.StatusBadGateway)
 		return
 	}

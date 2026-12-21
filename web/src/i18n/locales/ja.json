@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "オフでも Guard は遮断を続け、新規イベントは確認のみになります。",
     "Window": "期間",
     "Window in hours (1–168)": "期間 (1–168時間)",
-    "{{count}} strikes in {{hours}} h": "{{hours}}時間に{{count}}回"
+    "{{count}} strikes in {{hours}} h": "{{hours}}時間に{{count}}回",
+    "API only": "API のみ",
+    "Cannot read Sub2API keywords": "Sub2API のキーワードを取得できません",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "すべて削除しますか？Sub2API のキーワードによるブロックが停止します。",
+    "Empty list": "リストは空です",
+    "Keyword blocking inactive": "キーワードブロック無効",
+    "Keywords and API": "キーワードと API",
+    "Keywords only": "キーワードのみ",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "1 行に 1 語、各 200 文字まで。大文字と小文字の違いと空行は無視されます。",
+    "Pre-block": "事前ブロック",
+    "Remove duplicates and check keyword limits.": "重複を削除し、件数と長さを確認してください。",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "Sub2API を {{total}} 件に更新しますか？追加 {{added}} 件、削除 {{removed}} 件。",
+    "Save keywords": "キーワードを保存",
+    "Save unconfirmed. Refresh and check Sub2API.": "保存未確認。再読み込みして Sub2API を確認してください。",
+    "Saved in Sub2API only. Guard is unchanged.": "Sub2API のみに保存し、Guard は変更しません。",
+    "Selected groups": "指定グループ",
+    "Shared account auto-ban is enabled. Editing is locked.": "共有アカウントの自動停止が有効のため編集できません。",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "Sub2API の対象範囲内の全リクエストに適用されます。",
+    "Sub2API configuration": "Sub2API 設定",
+    "Sub2API keywords": "Sub2API キーワード",
+    "Sync from Sub2API": "Sub2API から同期",
+    "Unconfirmed": "未確認"
   }
 }

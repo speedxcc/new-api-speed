@@ -25,6 +25,7 @@ services:
       retries: 3
       start_period: 15s
     environment:
+      SF_LAB_SUB_PASSWORD: ${SUB_ADMIN:?}
       SF_RISK_SECRET: ${SF_RISK_SECRET:?}
       READER_PW: ${READER_PW:?}
       OPERATOR_PW: ${OPERATOR_PW:?}

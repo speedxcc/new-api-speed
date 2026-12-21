@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "Khi tắt, Guard vẫn chặn. Sự kiện mới chờ duyệt, không tính lỗi.",
     "Window": "Khoảng",
     "Window in hours (1–168)": "Giờ (1–168)",
-    "{{count}} strikes in {{hours}} h": "{{count}} lần trong {{hours}} giờ"
+    "{{count}} strikes in {{hours}} h": "{{count}} lần trong {{hours}} giờ",
+    "API only": "Chỉ API",
+    "Cannot read Sub2API keywords": "Không đọc được từ khóa Sub2API",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "Xóa hết từ khóa Sub2API? Tính năng chặn theo từ khóa sẽ dừng.",
+    "Empty list": "Danh sách trống",
+    "Keyword blocking inactive": "Đã tắt chặn từ khóa",
+    "Keywords and API": "Từ khóa và API",
+    "Keywords only": "Chỉ từ khóa",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "Mỗi dòng một từ khóa, tối đa 200 ký tự. Bỏ qua chữ hoa, chữ thường và dòng trống.",
+    "Pre-block": "Chặn trước",
+    "Remove duplicates and check keyword limits.": "Xóa từ trùng và kiểm tra giới hạn.",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "Thay danh sách Sub2API bằng {{total}} từ khóa? Thêm {{added}}, xóa {{removed}}.",
+    "Save keywords": "Lưu từ khóa",
+    "Save unconfirmed. Refresh and check Sub2API.": "Chưa xác nhận lưu. Tải lại và kiểm tra Sub2API.",
+    "Saved in Sub2API only. Guard is unchanged.": "Chỉ lưu vào Sub2API. Guard không thay đổi.",
+    "Selected groups": "Nhóm đã chọn",
+    "Shared account auto-ban is enabled. Editing is locked.": "Đã bật tự khóa tài khoản dùng chung. Không thể chỉnh sửa.",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "Danh sách dùng chung cho mọi yêu cầu trong phạm vi kiểm tra của Sub2API.",
+    "Sub2API configuration": "Cấu hình Sub2API",
+    "Sub2API keywords": "Từ khóa Sub2API",
+    "Sync from Sub2API": "Đồng bộ từ Sub2API",
+    "Unconfirmed": "Chưa xác nhận"
   }
 }

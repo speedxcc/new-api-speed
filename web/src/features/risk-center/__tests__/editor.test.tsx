@@ -25,7 +25,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
-import { type Report, type Policy, valid } from '../api'
+import { type Report, type Policy, valid, parseKeywords } from '../api'
 import { Editor } from '../editor'
 import { Events } from '../events'
 
@@ -132,4 +132,14 @@ test('search narrows results and non-target events never offer a ban', async () 
   ).not.toBeInTheDocument()
   await user.type(screen.getByRole('searchbox'), 'not-here')
   expect(await screen.findByText('No matching events')).toBeVisible()
+})
+
+test('native keywords handle pasted lists without Guard normalization', () => {
+  expect(parseKeywords(' a b \r\n\nab\n')).toEqual({
+    words: ['a b', 'ab'],
+    invalid: false,
+  })
+  expect(parseKeywords('Foo\nfOO').invalid).toBe(true)
+  expect(parseKeywords('🦊'.repeat(200)).invalid).toBe(false)
+  expect(parseKeywords('X'.repeat(201)).invalid).toBe(true)
 })

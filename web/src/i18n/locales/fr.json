@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "Guard bloque toujours. Les événements sont à vérifier sans cumul.",
     "Window": "Période",
     "Window in hours (1–168)": "Période en heures (1–168)",
-    "{{count}} strikes in {{hours}} h": "{{count}} infractions en {{hours}} h"
+    "{{count}} strikes in {{hours}} h": "{{count}} infractions en {{hours}} h",
+    "API only": "API seule",
+    "Cannot read Sub2API keywords": "Lecture des mots-clés Sub2API impossible",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "Vider la liste Sub2API ? Le blocage par mots-clés cessera.",
+    "Empty list": "Liste vide",
+    "Keyword blocking inactive": "Blocage par mots-clés inactif",
+    "Keywords and API": "Mots-clés et API",
+    "Keywords only": "Mots-clés seuls",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "Un mot-clé par ligne, 200 caractères maximum. La casse et les lignes vides sont ignorées.",
+    "Pre-block": "Blocage préalable",
+    "Remove duplicates and check keyword limits.": "Supprimez les doublons et vérifiez les limites.",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "Remplacer la liste Sub2API par {{total}} mots-clés ? Ajouts {{added}}, retraits {{removed}}.",
+    "Save keywords": "Enregistrer les mots-clés",
+    "Save unconfirmed. Refresh and check Sub2API.": "Enregistrement non confirmé. Actualisez et vérifiez Sub2API.",
+    "Saved in Sub2API only. Guard is unchanged.": "Enregistrement dans Sub2API uniquement. Guard reste inchangé.",
+    "Selected groups": "Groupes sélectionnés",
+    "Shared account auto-ban is enabled. Editing is locked.": "Suspension automatique du compte partagé activée. Modification verrouillée.",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "La liste est commune à toutes les requêtes couvertes par Sub2API.",
+    "Sub2API configuration": "Configuration Sub2API",
+    "Sub2API keywords": "Mots-clés Sub2API",
+    "Sync from Sub2API": "Synchroniser depuis Sub2API",
+    "Unconfirmed": "Non confirmé"
   }
 }

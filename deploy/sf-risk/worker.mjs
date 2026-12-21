@@ -1,5 +1,6 @@
 import {loadPolicy,savePolicy} from './config.mjs'
 import {startAdmin} from './admin.mjs'
+import {labClient,keywordService} from './keywords.mjs'
 import pg from 'pg'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseTargets,eligible,match,cutoff} from './policy.mjs'
@@ -142,6 +143,7 @@ async function report(){
   return {policy,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
     targets:[...targets].map(([uid,name])=>({uid,name,strikes:count(uid)})),
     holds:all('SELECT * FROM holds'),channels,
+    keywordChanges:all('SELECT * FROM keyword_changes ORDER BY id DESC LIMIT 30'),
     actions:all('SELECT a.*,o.actor FROM actions a LEFT JOIN operators o ON a.id=o.action_id ORDER BY a.id DESC LIMIT 100'),
     events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500'),
     stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users, COUNT(CASE WHEN source='guard' THEN 1 END) guard FROM events WHERE time>=?",cutoff(now(),24))}
@@ -151,7 +153,7 @@ async function main(){
   const [cmd='watch',arg]=process.argv.slice(2)
   if(cmd==='watch'){
     run("INSERT OR IGNORE INTO meta VALUES('since',?)",now())
-    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide})
+    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,keywords:keywordService(labClient(env),db)})
     log('policy',{enabled,threshold,hours,targets:[...targets.keys()]})
     for(;;){
       try{await tick()}catch(err){log('poll_error',{reason:reason(err)}); await sleep(4000)}

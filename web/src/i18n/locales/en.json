@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "When off, Guard still blocks requests. New events go to review without strikes.",
     "Window": "Window",
     "Window in hours (1–168)": "Window in hours (1–168)",
-    "{{count}} strikes in {{hours}} h": "{{count}} strikes in {{hours}} h"
+    "{{count}} strikes in {{hours}} h": "{{count}} strikes in {{hours}} h",
+    "API only": "API only",
+    "Cannot read Sub2API keywords": "Cannot read Sub2API keywords",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "Clear all Sub2API keywords? Native keyword blocking will stop.",
+    "Empty list": "Empty list",
+    "Keyword blocking inactive": "Keyword blocking inactive",
+    "Keywords and API": "Keywords and API",
+    "Keywords only": "Keywords only",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.",
+    "Pre-block": "Pre-block",
+    "Remove duplicates and check keyword limits.": "Remove duplicates and check keyword limits.",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.",
+    "Save keywords": "Save keywords",
+    "Save unconfirmed. Refresh and check Sub2API.": "Save unconfirmed. Refresh and check Sub2API.",
+    "Saved in Sub2API only. Guard is unchanged.": "Saved in Sub2API only. Guard is unchanged.",
+    "Selected groups": "Selected groups",
+    "Shared account auto-ban is enabled. Editing is locked.": "Shared account auto-ban is enabled. Editing is locked.",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "Sub2API applies its own scope. This list is shared across matching requests.",
+    "Sub2API configuration": "Sub2API configuration",
+    "Sub2API keywords": "Sub2API keywords",
+    "Sync from Sub2API": "Sync from Sub2API",
+    "Unconfirmed": "Unconfirmed"
   }
 }

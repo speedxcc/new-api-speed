@@ -63,6 +63,14 @@ export type Report = {
   holds: Array<{ uid: number; stage: string; trace: string }>
   stats: { total: number; guard: number; users: number }
   events: EventRow[]
+  keywordChanges?: Array<{
+    id: number
+    actor: number
+    time: number
+    previous: number
+    total: number
+    result: string
+  }>
   actions: Array<{
     id: number
     uid: number | null
@@ -81,14 +89,27 @@ export async function report(): Promise<Report> {
   if (!data.success || !data.data) throw new Error('unavailable')
   return data.data
 }
+export type Keywords = {
+  words: string[]
+  revision: string
+  enabled: boolean
+  autoBan: boolean
+  mode: 'keyword_only' | 'keyword_and_api' | 'api_only'
+  allGroups: boolean
+}
+export async function getKeywords(): Promise<Keywords> {
+  const { data } = await api.get<Result<Keywords>>('/api/risk-center/keywords')
+  if (!data.success || !data.data) throw new Error('unavailable')
+  return data.data
+}
 export async function change<T>(
-  op: 'config' | 'preview' | 'action',
+  op: 'config' | 'preview' | 'action' | 'keywords',
   body: unknown,
   proof?: string
 ): Promise<T> {
   const { data } = await api.request<Result<T>>({
     url: `/api/risk-center/${op}`,
-    method: op === 'config' ? 'PUT' : 'POST',
+    method: op === 'config' || op === 'keywords' ? 'PUT' : 'POST',
     data: body,
     headers: {
       'X-Risk-Request': '1',
@@ -122,4 +143,26 @@ export function valid(p: Policy) {
     new Set(words).size === words.length &&
     words.every((s, i) => s.length >= 2 && p.phrases[i].length <= 100)
   )
+}
+
+export function parseKeywords(text: string) {
+  const words = text
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean)
+  const seen = new Set<string>()
+  const invalid = words.some((w) => {
+    const lower = w.toLowerCase()
+    if (
+      seen.has(lower) ||
+      [...w].length > 200 ||
+      w.includes('\0') ||
+      w.includes('\r')
+    ) {
+      return true
+    }
+    seen.add(lower)
+    return false
+  })
+  return { words, invalid: invalid || words.length > 10000 }
 }

@@ -311,6 +311,30 @@ export function History({ report: r }: { report: Report }) {
           },
         ]}
       />
+      <h3 className='font-medium'>{t('Sub2API keywords')}</h3>
+      <StaticDataTable
+        data={r.keywordChanges ?? []}
+        getRowKey={(x) => x.id}
+        emptyContent={<EmptyState title={t('No changes yet')} />}
+        columns={[
+          {
+            id: 'time',
+            header: t('Time'),
+            cell: (x) => formatTimestamp(x.time),
+          },
+          { id: 'actor', header: t('Operator'), cell: (x) => `#${x.actor}` },
+          {
+            id: 'changes',
+            header: t('Changes'),
+            cell: (x) => `${x.previous} → ${x.total}`,
+          },
+          {
+            id: 'result',
+            header: t('Result'),
+            cell: (x) => (x.result === 'ok' ? t('Success') : t('Unconfirmed')),
+          },
+        ]}
+      />
       <h3 className='font-medium'>{t('Account actions')}</h3>
       <StaticDataTable
         data={r.actions}

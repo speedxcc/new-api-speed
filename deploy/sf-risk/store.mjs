@@ -8,6 +8,7 @@ export function openStore(path){
     "CREATE TABLE IF NOT EXISTS holds(uid INTEGER PRIMARY KEY,trace TEXT,stage TEXT);"+
     "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value INTEGER);")
   db.exec("CREATE TABLE IF NOT EXISTS operators(action_id INTEGER PRIMARY KEY, actor INTEGER NOT NULL)")
+  db.exec("CREATE TABLE IF NOT EXISTS keyword_changes(id INTEGER PRIMARY KEY,actor INTEGER,time INTEGER,previous INTEGER,total INTEGER,result TEXT)")
   const run=(q,...args)=>db.prepare(q).run(...args)
   const one=(q,...args)=>db.prepare(q).get(...args)
   const all=(q,...args)=>db.prepare(q).all(...args)

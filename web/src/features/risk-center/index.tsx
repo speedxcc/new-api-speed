@@ -55,6 +55,7 @@ import {
 } from './api'
 import { Editor } from './editor'
 import { Events, History } from './events'
+import { NativeKeywords } from './keywords'
 
 export function RiskCenter() {
   const { t } = useTranslation()
@@ -117,6 +118,7 @@ export function RiskCenter() {
 function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
+  const [tab, setTab] = useState('events')
   const [edit, setEdit] = useState<Policy | null>(null)
   const [op, setOp] = useState<Decision | 'config' | null>(null)
   const verify = useSecureVerification()
@@ -249,16 +251,21 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
           {r.guardVersion || '—'}
         </span>
       </div>
-      <Tabs defaultValue='events' className='gap-4'>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(String(v))}
+        className='gap-4'
+      >
         <div className='overflow-x-auto'>
           <TabsList variant='line'>
             <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
             <TabsTrigger value='rules'>{t('Detection rules')}</TabsTrigger>
+            <TabsTrigger value='keywords'>{t('Sub2API keywords')}</TabsTrigger>
             <TabsTrigger value='policy'>{t('Suspension policy')}</TabsTrigger>
             <TabsTrigger value='history'>{t('Action history')}</TabsTrigger>
           </TabsList>
         </div>
-        {dirty && (
+        {dirty && tab !== 'keywords' && (
           <div className='flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3'>
             <span className='me-auto text-sm' role='status'>
               {stale
@@ -297,6 +304,9 @@ function Panel({ report: r, offline }: { report: Report; offline: boolean }) {
             />
           </TabsContent>
         ))}
+        <TabsContent value='keywords' keepMounted>
+          <NativeKeywords active={tab === 'keywords'} />
+        </TabsContent>
         <TabsContent value='history'>
           <History report={r} />
         </TabsContent>

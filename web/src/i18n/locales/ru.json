@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "Guard продолжает блокировать запросы. Новые события без начислений.",
     "Window": "Период",
     "Window in hours (1–168)": "Часы (1–168)",
-    "{{count}} strikes in {{hours}} h": "{{count}} нарушений за {{hours}} ч"
+    "{{count}} strikes in {{hours}} h": "{{count}} нарушений за {{hours}} ч",
+    "API only": "Только API",
+    "Cannot read Sub2API keywords": "Не удалось получить ключевые слова Sub2API",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "Очистить список Sub2API? Блокировка по ключевым словам прекратится.",
+    "Empty list": "Список пуст",
+    "Keyword blocking inactive": "Блокировка по словам отключена",
+    "Keywords and API": "Ключевые слова и API",
+    "Keywords only": "Только ключевые слова",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "По одному слову на строку, до 200 символов. Регистр и пустые строки игнорируются.",
+    "Pre-block": "До отправки",
+    "Remove duplicates and check keyword limits.": "Удалите повторы и проверьте ограничения.",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "Заменить список Sub2API? Всего {{total}}, добавлено {{added}}, удалено {{removed}}.",
+    "Save keywords": "Сохранить слова",
+    "Save unconfirmed. Refresh and check Sub2API.": "Сохранение не подтверждено. Обновите и проверьте Sub2API.",
+    "Saved in Sub2API only. Guard is unchanged.": "Сохранение только в Sub2API. Guard не изменится.",
+    "Selected groups": "Выбранные группы",
+    "Shared account auto-ban is enabled. Editing is locked.": "Включена автоблокировка общей учётной записи. Изменения запрещены.",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "Список общий для всех запросов в области проверки Sub2API.",
+    "Sub2API configuration": "Настройки Sub2API",
+    "Sub2API keywords": "Ключевые слова Sub2API",
+    "Sync from Sub2API": "Загрузить из Sub2API",
+    "Unconfirmed": "Не подтверждено"
   }
 }

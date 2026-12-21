@@ -7915,6 +7915,27 @@
     "When off, Guard still blocks requests. New events go to review without strikes.": "關閉後 Guard 仍會攔截。新事件只供複核，不計次。",
     "Window": "統計時段",
     "Window in hours (1–168)": "統計時長（1–168 小時）",
-    "{{count}} strikes in {{hours}} h": "{{hours}} 小時內 {{count}} 次"
+    "{{count}} strikes in {{hours}} h": "{{hours}} 小時內 {{count}} 次",
+    "API only": "僅 API",
+    "Cannot read Sub2API keywords": "無法讀取 Sub2API 關鍵字",
+    "Clear all Sub2API keywords? Native keyword blocking will stop.": "確定清空全部 Sub2API 關鍵字？清空後原生關鍵字將停止攔截。",
+    "Empty list": "清單為空",
+    "Keyword blocking inactive": "關鍵字攔截未啟用",
+    "Keywords and API": "關鍵字與 API",
+    "Keywords only": "僅關鍵字",
+    "One keyword per line, up to 200 characters. Matching ignores case. Blank lines are skipped.": "每行一個關鍵字，最多 200 個字元。比對時忽略大小寫，空行會自動略過。",
+    "Pre-block": "前置攔截",
+    "Remove duplicates and check keyword limits.": "請移除重複詞並檢查數量和長度。",
+    "Replace the Sub2API list with {{total}} keywords? Added {{added}}, removed {{removed}}.": "將 Sub2API 清單更新為 {{total}} 筆？本次新增 {{added}} 筆，移除 {{removed}} 筆。",
+    "Save keywords": "儲存關鍵字",
+    "Save unconfirmed. Refresh and check Sub2API.": "儲存結果未確認，請重新整理並核對 Sub2API 清單。",
+    "Saved in Sub2API only. Guard is unchanged.": "僅儲存到 Sub2API，不影響 Guard。",
+    "Selected groups": "指定群組",
+    "Shared account auto-ban is enabled. Editing is locked.": "共用帳號自動停權已開啟，暫時鎖定編輯。",
+    "Sub2API applies its own scope. This list is shared across matching requests.": "清單套用至 Sub2API 審核範圍內的所有請求，沿用其群組和模型設定。",
+    "Sub2API configuration": "Sub2API 目前設定",
+    "Sub2API keywords": "Sub2API 關鍵字",
+    "Sync from Sub2API": "從 Sub2API 同步",
+    "Unconfirmed": "待確認"
   }
 }
