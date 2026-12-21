@@ -25,7 +25,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
-import { type Report, type Policy, valid, parseKeywords } from '../api'
+import { type Report, type Policy, draft, valid, parseKeywords } from '../api'
 import { Editor } from '../editor'
 import { Events } from '../events'
 import { Suspensions } from '../suspensions'
@@ -143,6 +143,18 @@ test('native keywords handle pasted lists without Guard normalization', () => {
   expect(parseKeywords('Foo\nfOO').invalid).toBe(true)
   expect(parseKeywords('🦊'.repeat(200)).invalid).toBe(false)
   expect(parseKeywords('X'.repeat(201)).invalid).toBe(true)
+})
+
+test('drafting a legacy policy keeps graduated penalties off and preserves its version', () => {
+  const legacy = { ...policy, version: 7, threshold: 2 }
+  const result = draft(legacy)
+  expect(result).toEqual({
+    ...legacy,
+    tiered: false,
+    temporaryAt: 2,
+    minutes: 1440,
+  })
+  expect(valid(result)).toBe(true)
 })
 
 test('graduated penalties require ordered steps and a finite timeout', () => {
