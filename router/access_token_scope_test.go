@@ -146,6 +146,22 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	}
 }
 
+func TestRiskRoutesRequireSession(t *testing.T) {
+	for _, key := range []string{
+		"GET /api/user/risk-warning",
+		"GET /api/risk-center/report",
+		"PUT /api/risk-center/config",
+		"GET /api/risk-center/keywords",
+		"PUT /api/risk-center/keywords",
+		"POST /api/risk-center/preview",
+		"POST /api/risk-center/action",
+	} {
+		rule, ok := middleware.AccessTokenRouteRule(key)
+		require.True(t, ok, key)
+		assert.Equal(t, "session", rule.Kind(), key)
+	}
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))

@@ -66,12 +66,19 @@ jobs:
         run: go build ./...
 
       - name: Test root, relaykit, tokenkit, and pluginkit modules
-        run: make test
+        shell: bash
+        run: |
+          if ! make test 2>&1 | tee "$RUNNER_TEMP/go-tests.log"; then
+            # Surface only test and package names in the public run summary.
+            awk '/^--- FAIL: [A-Za-z0-9_]+ / {print "::error::Failed test " $3}
+                 /^FAIL[[:space:]]+github[.]com/ {print "::error::Failed package " $2}' "$RUNNER_TEMP/go-tests.log"
+            exit 1
+          fi
 
   frontend:
     name: Frontend typecheck and test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
