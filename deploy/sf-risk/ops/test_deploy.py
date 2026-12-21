@@ -45,6 +45,39 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deploy.channel_manifest(self.c)
 
+    def test_shared_sha_requires_current_dev_rc(self):
+        main = self.pair()
+        dev = {**main, 'ref':deploy.CHANNELS['risk-dev'], 'candidate':'rc-2-1'}
+        def index(data):
+            return json.dumps({'mediaType':'application/vnd.oci.image.index.v1+json',
+                               'annotations':{'io.speedfaster.release':json.dumps(data)}})
+        c = {**self.c, 'release_channel':'risk-dev'}
+        with patch.object(deploy, 'docker', side_effect=map(index, [main,dev,dev])) as fetch:
+            self.assertEqual(deploy.channel_manifest(c,dev['sha']), dev)
+            self.assertTrue(fetch.call_args.args[-1].endswith(':rc-2-1'))
+        for wrong in (main, {**dev,'candidate':'rc-3-1'}):
+            with patch.object(deploy, 'docker', side_effect=map(index, [main,dev,wrong])):
+                with self.assertRaises((ValueError,RuntimeError)):
+                    deploy.channel_manifest(c,dev['sha'])
+
+    def test_key_routes_are_explicit_and_reload_only_the_risk_pair(self):
+        routes = [dict(key_id=i,user_id=2,channels=[5,i+10]) for i in (1,2,3)]
+        c = dict(self.c,shared_key_id=0,shared_user_id=0,channels=[],key_routes=routes)
+        manifest = deploy.overlay(c,self.path,'app','risk')
+        env = manifest['services']['risk']['environment']
+        self.assertEqual(json.loads(env['SF_KEY_ROUTES']), routes)
+        self.assertNotIn('SHARED_KEY_ID',env)
+        before = dict(app_id='a',proxy_id='p',trace_config='t',risk_id='r')
+        after = dict(before,route_env=deploy.route_environment(c))
+        self.assertEqual(deploy.changed_services('app',before,after), ['risk','guard'])
+        self.assertEqual(deploy.changed_services('app',after,after), [])
+        with self.assertRaises(RuntimeError):
+            deploy.route_environment(dict(self.c,key_routes=routes))
+        for bad in [[],routes+routes,[dict(routes[0],channels=[])],[dict(routes[0],key_id=True)],
+                    [dict(routes[0],user_id=0)],[dict(routes[0],key='unexpected')]]:
+            with self.assertRaises(RuntimeError):
+                deploy.route_environment(dict(c,key_routes=bad))
+
     def test_no_pull_for_untrusted_references(self):
         with patch.object(deploy, 'docker') as pull:
             for opts, version in [({}, 'latest'), ({}, 'abc1234'), ({'release_channel': 'latest'}, None),

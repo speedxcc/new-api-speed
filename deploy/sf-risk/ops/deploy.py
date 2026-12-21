@@ -53,6 +53,39 @@ def load(path):
     return json.loads(path.read_text())
 
 
+ROUTE_FIELDS = ('SHARED_KEY_ID', 'SHARED_USER_ID', 'CHANNELS', 'SF_KEY_ROUTES')
+
+
+def route_environment(c):
+    def identifier(n):
+        return type(n) is int and 0 < n < 2**53
+
+    if 'key_routes' not in c:
+        require(identifier(c.get('shared_key_id')) and identifier(c.get('shared_user_id')),
+                'Missing upstream IDs')
+        channels = c.get('channels')
+        require(isinstance(channels, list) and channels and all(map(identifier, channels))
+                and len(set(channels)) == len(channels), 'Invalid channels')
+        return dict(CHANNELS=','.join(map(str, channels)), SHARED_USER_ID=str(c['shared_user_id']),
+                    SHARED_KEY_ID=str(c['shared_key_id']))
+
+    require(not any(c.get(k) for k in ('shared_key_id', 'shared_user_id', 'channels')),
+            'Use either key_routes or the legacy shared key fields')
+    routes = c['key_routes']
+    require(isinstance(routes, list) and routes, 'Missing key routes')
+    keys = set()
+    for route in routes:
+        require(isinstance(route, dict) and set(route) == {'key_id', 'user_id', 'channels'},
+                'Expected key_id, user_id and channels')
+        require(identifier(route['user_id']) and identifier(route['key_id']) and route['key_id'] not in keys,
+                'Invalid or duplicate upstream key ID')
+        keys.add(route['key_id'])
+        channels = route['channels']
+        require(isinstance(channels, list) and channels and all(map(identifier, channels))
+                and len(set(channels)) == len(channels), 'Invalid route channels')
+    return dict(SF_KEY_ROUTES=json.dumps(routes, sort_keys=True, separators=(',', ':')))
+
+
 def settings():
     require(ROOT not in CONFIG.parents, 'Keep settings outside the checkout')
     require(CONFIG.parent.stat().st_uid==os.geteuid() and not CONFIG.parent.stat().st_mode & 0o022,'Unsafe settings directory')
@@ -64,7 +97,7 @@ def settings():
     require(re.fullmatch('[a-z0-9][a-z0-9_-]*',c['project']) and c['service'] not in EXTRAS,'Invalid Compose project or service')
     require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9:._/@-]+',c['nginx_image']),'Invalid nginx image')
     require(Path(c['compose']).is_absolute() and Path(c['compose']).is_file(),'Missing original Compose file')
-    require(c['channels'] and all(type(n) is int and 0<n<2**53 for n in c['channels']+[c['shared_user_id'],c['shared_key_id']]),'Missing channel or upstream IDs')
+    route_environment(c)
     require(all(type(c[k]) is int and 0<c[k]<65536 for k in ('pg_port','sub_port')),'Invalid port')
     users=c['targets'].split(',') if c['targets'] else []
     require(len(users)<=100 and all(re.fullmatch('[1-9][0-9]{0,8}:[A-Za-z0-9_-]{1,20}',u) for u in users) and len(set(u.split(':')[0] for u in users))==len(users),'Invalid or duplicate target')
@@ -94,6 +127,19 @@ def channel_manifest(c, revision=None):
         require(re.fullmatch(SHA, revision), 'Specify a full 40-character Git SHA')
     tag = 'sha-' + revision if revision and channel != 'risk-stable' else channel
     raw = docker('buildx', 'imagetools', 'inspect', '--raw', base + '/new-api-speed:' + tag, capture=True)
+    # A fast-forward of the same SHA to main shares sha-* with the development build.
+    # Only the current dev RC may resolve this collision. Keep both sources pinned.
+    if channel == 'risk-dev' and revision:
+        try:
+            return decode_index(raw, CHANNELS[channel], revision)
+        except ValueError:
+            decode_index(raw, CHANNELS['risk-staging'], revision)
+            dev = channel_manifest(c)
+            require(dev['sha'] == revision, 'No current dev candidate for the requested revision')
+            by_rc = docker('buildx','imagetools','inspect','--raw',
+                           base + '/new-api-speed:' + dev['candidate'], capture=True)
+            require(decode_index(by_rc, CHANNELS[channel], revision) == dev, 'Development RC mismatch')
+            return dev
     return decode_index(raw, CHANNELS[channel], revision)
 
 
@@ -132,7 +178,7 @@ def changed_services(service, before, after):
         result.append(service)
     if before['proxy_id'] != after['proxy_id'] or before['trace_config'] != after['trace_config']:
         result.append('sf-trace')
-    if before['risk_id'] != after['risk_id']:
+    if before['risk_id'] != after['risk_id'] or before.get('route_env') != after.get('route_env'):
         result.extend(['risk', 'guard'])
     return result
 
@@ -156,8 +202,7 @@ def overlay(c, release, app, risk):
     env={k:secret(k) for k in VAR}
     env.update(SF_NEWAPI_URL='http://'+c['service']+':3000', SF_SUB_URL='http://'+peer,
                SF_OPERATOR=c['operator'], SF_PG_HOST=c['pg_host'],SF_PG_DATABASE=c['pg_database'],
-               SF_PG_PORT=str(c['pg_port']),CHANNELS=','.join(map(str,c['channels'])),
-               SHARED_USER_ID=str(c['shared_user_id']),SHARED_KEY_ID=str(c['shared_key_id']),
+               SF_PG_PORT=str(c['pg_port']), **route_environment(c),
                TARGETS=c['targets'],AUTO_DISABLE='false')
     services={
         c['service']:{'image':app,'environment':{'SF_RISK_SECRET':secret('SF_RISK_SECRET'),'ERROR_LOG_ENABLED':'true'},
@@ -321,16 +366,27 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
                                       self.c['nginx_image'], capture=True)
             peer = self.c['sub_host'] + ':' + str(self.c['sub_port'])
             data['trace_config'] = (OPS/'nginx-trace.conf').read_text().replace('__SUB_ENDPOINT__', peer)
+        # Persist only routing IDs. Reusing an image must still apply routing changes.
+        old = load(STORE/active/'overlay.json') if current else None
+        if rollback_risk:
+            prior = load(STORE/self.state['risk_previous']/'overlay.json')
+            env = prior['services']['risk']['environment']
+            data['route_env'] = {k:env[k] for k in ROUTE_FIELDS if k in env}
+        else:
+            data['route_env'] = route_environment(self.c)
         changes = changed_services(self.service, current, data)
         if not changes:
             print('Already running the selected images. No containers changed.')
             return None
         print('Staging', version, 'services:', ', '.join(changes), flush=True)
         release.mkdir()
-        old = load(STORE/active/'overlay.json') if current else None
         if risk_only:
             # Preserve the running app, proxy and network configuration byte for byte.
             manifest = old
+            env = manifest['services']['risk']['environment']
+            for k in ROUTE_FIELDS:
+                env.pop(k, None)
+            env.update(data['route_env'])
         else:
             manifest = overlay(self.c, release, '', '')
         services = manifest['services']
@@ -349,6 +405,11 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         save(release/'images.json', data)
         save(release/'overlay.json', manifest)
         risk = services['risk']['image']
+        if 'SF_KEY_ROUTES' in data['route_env']:
+            # Older workers cannot safely interpret a multi-key configuration.
+            docker('run', '--rm', '--network', 'none', '-e', 'SF_KEY_ROUTES', risk, 'node',
+                   '--input-type=module', '-e', "import {keyRoutes} from './routes.mjs'; keyRoutes(process.env)",
+                   env={**os.environ, **data['route_env']})
         docker('run', '--rm', '--network', 'none', risk, 'node', '--test', timeout=90)
         # Before touching New API, verify the reader's actual access to the audit view.
         docker('run','--rm','--network',self.c['sub_network'],'-e','READER_PW',

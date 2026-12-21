@@ -60,7 +60,8 @@
 | app_network、sub_network | 现有 New API 网络及 Sub2API 与 PostgreSQL 共用的容器内网。可以相同。确保 risk、guard 和 sf-trace 未被其他实例占用 |
 | sub_host、sub_port、pg_host、pg_port、pg_database | 内网 DNS、容器端口、实际 Sub2API 数据库名。避免与已有服务重名。New API 容器内监听 3000 |
 | pg_container、pg_owner | 仅首次显式初始化视图时使用。要求对应 PostgreSQL 容器可以通过本地 socket 以有授权的角色运行 psql |
-| channels、shared_user_id、shared_key_id | 允许计次的 New API 渠道数字 ID、Sub2API 共享用户和 Key 的数字 ID。不要填真实 Key 字符串 |
+| key_routes | 按 Sub2API 用户和 Key 的数字 ID 绑定可计次的 New API 渠道，示例见下文。只填写数字 ID |
+| channels、shared_user_id、shared_key_id | 保留旧版单 Key 配置。使用 key_routes 时删除这三个字段，或保留默认空数组和两个零值 |
 | operator、OPERATOR_PW | 专用 New API 普通管理员账号和密码，要求 role=10，支持密码验证。不得使用超级管理员或用户个人凭据 |
 | SF_RISK_SECRET、READER_PW | init 随机生成。前者仅供 New API 和 worker 通信，后者仅供 PostgreSQL 的 risk_reader |
 | SF_SUB_ADMIN_EMAIL、SF_SUB_ADMIN_PASSWORD | 可选，不填时关闭原生关键词的配置接口，已有检测不受影响。填写后 worker 可获得 Sub2API 管理员权限，需评估授权与网络隔离 |
@@ -68,6 +69,26 @@
 | health_url | 原脚本使用 http://127.0.0.1:3000/api/status。仅绑定内网时可设为空，仍会检测容器内 API |
 
 内部网络使用 HTTP，限制网络成员，保持 8090、8091、8080 不发布到宿主机。Docker 管理员可读取容器环境。跨机部署需另行设计加密通信及凭据托管。
+
+## 多 Key 计次
+
+在私有 settings.json 中添加以下字段。示例全部使用虚构 ID。
+
+```json
+{
+  "key_routes": [
+    {"user_id": 2, "key_id": 11, "channels": [5, 7]},
+    {"user_id": 2, "key_id": 12, "channels": [7]},
+    {"user_id": 3, "key_id": 13, "channels": [9]}
+  ]
+}
+```
+
+- 每把 Key 只列一次。一个 Key 可服务多个渠道，同一渠道也可以接收多把 Key。不同上游用户可分别配置。所有 ID 必须为正的安全整数。配置只保存 ID，不填写任何密钥明文。
+- 工具生成 worker 的 SF_KEY_ROUTES JSON 环境变量。手写 Compose 时直接使用相同数组的 JSON 字符串，删除 CHANNELS、SHARED_USER_ID 和 SHARED_KEY_ID。保留单个 worker 与同一份 SQLite，按 New API 用户累积次数，计次、目标白名单与自动封禁开关相互独立。
+- 只查询绑定的用户和 Key 组合。按 Request ID 查到唯一日志后，再检查渠道、时间和模型。未绑定的组合不入队，错配不处罚。重启和重试保留原渠道快照，配置改变后只允许新旧渠道的交集。旧版待匹配事件缺少来源，不会自动处罚。回滚旧镜像期间不会消费新版待匹配事件。
+- 先更新部署工具，核对目标候选，再使用 `./deploy.sh update risk`。需要当前应用与候选应用一致。只修改映射也会重载风控服务，部署前会验证镜像支持多 Key。多 Key 切换建议先关闭自动处罚，逐条验证再开启。单独回滚风控时同时恢复上一次部署的映射，私有配置不会被覆盖，下次更新前请同步核对。新 Key 接入前的历史事件不保证补录。
+- 不需要修改已有 sf_block_events 视图。SQLite 新增独立的 event_routes 表。管理中心的事件响应不返回上游用户 ID 或 Key ID。
 
 ## 初始化和接入
 

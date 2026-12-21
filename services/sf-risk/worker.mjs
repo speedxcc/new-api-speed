@@ -6,12 +6,14 @@ import pg from 'pg'
 import {readerConfig} from './reader.mjs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseTargets,eligible,match,cutoff} from './policy.mjs'
+import {keyRoutes,readBlocks,allowedChannels} from './routes.mjs'
 import {openStore} from './store.mjs'
 import {manage,getUser,lookup} from './gateway.mjs'
 
 const env=process.env
 const targets=parseTargets(env.TARGETS)
-const channels=(env.CHANNELS??'').split(',').map(Number).filter(x=>Number.isSafeInteger(x)&&x>0)
+const routes=keyRoutes(env)
+const {channels}=routes
 let policy=loadPolicy({enabled:env.AUTO_DISABLE==='true',threshold:Number(env.THRESHOLD??3),hours:Number(env.WINDOW_HOURS??24)},targets)
 let {enabled,threshold,hours}=policy
 if(!Number.isInteger(threshold)||threshold<2||threshold>100||!Number.isInteger(hours)||hours<1||hours>168)throw Error('invalid_policy')
@@ -26,11 +28,13 @@ const {action,expire,enforce,warning,progress,holds}=enforcement({db,targets,cur
 const count=uid=>progress(uid).strikes
 
 async function handle(e){
-  const page=await lookup(e.trace)
-  const result=match(e,page,channels,now())
+  // Pre-upgrade pending rows have no trustworthy route. Never guess a binding.
+  const allowedForKey=allowedChannels(routes,e)
+  const page=allowedForKey.length ? await lookup(e.trace) : null
+  const result=page ? match(e,page,allowedForKey,now()) : 'mismatch'
   if(result==='pending')throw Error('missing_log')
   if(result!=='matched'){
-    run("UPDATE events SET status=? WHERE trace=? AND status='pending'",result,e.trace)
+    run("UPDATE events SET status=? WHERE trace=? AND status IN ('pending','scoped_pending')",result,e.trace)
     return
   }
   const row=page.items[0]
@@ -47,17 +51,13 @@ async function tick(){
   const cursor=one("SELECT value FROM meta WHERE key='cursor'")?.value??start
   const startAt=Math.max(start,cursor-180,cutoff(now(),hours))
   const t=now()
-  const {rows}=await pgPool.query("SELECT trace,source,event_time::int8 AS time,model FROM sf_block_events WHERE occurred_at >= to_timestamp($1) AND occurred_at < to_timestamp($2) AND api_key_id=$3 AND user_id=$4 AND trace ~ '^[a-f0-9]{32}$' ORDER BY event_time,trace",
-    [startAt,t+1,Number(env.SHARED_KEY_ID),Number(env.SHARED_USER_ID)])
-  tx(()=>{
-    for(const e of rows)run("INSERT OR IGNORE INTO events(trace,source,time,model,status) VALUES(?,?,?,?,'pending')",e.trace,e.source,Number(e.time),e.model)
-    run("INSERT OR REPLACE INTO meta VALUES('cursor',?)",t)
-  })
-  for(const e of all("SELECT * FROM events WHERE status='pending' AND retry<=? ORDER BY time,trace LIMIT 25",now())){
+  const rows=await readBlocks(pgPool,routes,startAt,t+1)
+  db.enqueue(rows,routes,t)
+  for(const e of db.pending(now())){
     try{await handle(e)}
     catch(err){
-      run("UPDATE events SET attempts=attempts+1,retry=?,status=? WHERE trace=? AND status='pending'",
-        now()+Math.min(60,2**e.attempts),e.attempts>=8?'unresolved':'pending',e.trace)
+      run("UPDATE events SET attempts=attempts+1,retry=?,status=? WHERE trace=? AND status IN ('pending','scoped_pending')",
+        now()+Math.min(60,2**e.attempts),e.attempts>=8?'unresolved':e.status,e.trace)
       if(err.message!=='missing_log')log('lookup_error',{reason:reason(err)})
     }
   }
@@ -76,7 +76,7 @@ function update(body,actor){
 
 function dismiss(trace,actor){
   tx(()=>{
-    const e=one("SELECT * FROM events WHERE trace=? AND status IN ('review','strike','unresolved','pending','mismatch','ambiguous','clock_mismatch')",trace)
+    const e=one("SELECT * FROM events WHERE trace=? AND status IN ('review','strike','unresolved','pending','scoped_pending','mismatch','ambiguous','clock_mismatch')",trace)
     if(!e||one('SELECT 1 FROM holds WHERE uid=?',e.uid))throw Error('review_required')
     run("UPDATE events SET status='dismissed' WHERE trace=?",trace)
     const id=run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,'dismiss',?,?,'ok')",e.uid,now(),trace).lastInsertRowid
@@ -103,7 +103,8 @@ async function report(){
     holds:holds(),channels,
     keywordChanges:all('SELECT * FROM keyword_changes ORDER BY id DESC LIMIT 30'),
     actions:all('SELECT a.*,o.actor,d.minutes,d.note,d.automatic FROM actions a LEFT JOIN operators o ON a.id=o.action_id LEFT JOIN action_details d ON a.id=d.id ORDER BY a.id DESC LIMIT 100'),
-    events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500'),
+    events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500')
+      .map(e=>e.status==='scoped_pending'?{...e,status:'pending'}:e),
     stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users, COUNT(CASE WHEN source='guard' THEN 1 END) guard FROM events WHERE time>=?",cutoff(now(),24))}
 }
 
