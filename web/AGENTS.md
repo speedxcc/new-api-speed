@@ -206,6 +206,11 @@
 - 代码分割与懒加载策略见 [3.4 性能](#34-性能)；资源使用合适格式与压缩，环境变量用 `.env` 且以 `VITE_` 前缀，不在代码中硬编码。
 - **发布前**：执行 typecheck、lint、format 检查，完成生产构建并检查产物体积与环境变量配置。
 
+### 3.17 风控中心
+
+- `src/features/risk-center` 通过 New API 的 `/api/risk-center` 读写配置。入口限超级管理员，手动封禁和解封复用 `SecureVerificationDialog`。内部服务密钥只保存在后端。
+- 规则与封禁策略共用版本号。后台刷新需保留未保存的修改，遇到版本冲突需提示重新加载。用 `bun run test src/features/risk-center` 验证编辑器，联调说明见 [本地风控服务](../deploy/sf-risk/README.md)。
+
 ---
 
 ## 四、协作与提交

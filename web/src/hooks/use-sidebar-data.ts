@@ -31,6 +31,7 @@ import {
   Radio,
   ServerCog,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Ticket,
   User,
@@ -157,6 +158,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
+          },
+          {
+            title: t('Risk center'),
+            url: '/risk-center',
+            icon: ShieldAlert,
+            requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('System Info'),

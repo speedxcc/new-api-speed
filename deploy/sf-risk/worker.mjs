@@ -1,3 +1,5 @@
+import {loadPolicy,savePolicy} from './config.mjs'
+import {startAdmin} from './admin.mjs'
 import pg from 'pg'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseTargets,eligible,match,cutoff} from './policy.mjs'
@@ -7,9 +9,8 @@ import {manage,getUser,lookup} from './gateway.mjs'
 const env=process.env
 const targets=parseTargets(env.TARGETS)
 const channels=(env.CHANNELS??'').split(',').map(Number).filter(x=>Number.isSafeInteger(x)&&x>0)
-const enabled=env.AUTO_DISABLE==='true'
-const threshold=Number(env.THRESHOLD??3)
-const hours=Number(env.WINDOW_HOURS??24)
+let policy=loadPolicy({enabled:env.AUTO_DISABLE==='true',threshold:Number(env.THRESHOLD??3),hours:Number(env.WINDOW_HOURS??24)},targets)
+let {enabled,threshold,hours}=policy
 if(!Number.isInteger(threshold)||threshold<2||threshold>100||!Number.isInteger(hours)||hours<1||hours>168)throw Error('invalid_policy')
 const now=()=>Math.floor(Date.now()/1000)
 const db=openStore('/state/events.sqlite')
@@ -21,20 +22,23 @@ const pgPool=new pg.Pool({host:'db',database:'sublab',user:'risk_reader',passwor
 pgPool.on('error',()=>log('postgres_disconnected',{}))
 const count=uid=>one("SELECT COUNT(*) n FROM events WHERE uid=? AND status='strike' AND time>=?",uid,cutoff(now(),hours)).n
 
-async function action(uid,kind,trace,manual){
+async function action(uid,kind,trace,manual,actor=0){
   if(!targets.has(uid))throw Error('not_allowed')
   const user=await getUser(uid)
   const disable=kind==='disable'
   if(user.id!==uid||!eligible(user,targets)||user.status!==(disable?1:2))throw Error('not_eligible')
   const id=tx(()=>{
     if(disable){
+      if(!policy.users.includes(uid))throw Error('not_allowed')
       if(!one("SELECT 1 FROM events WHERE uid=? AND trace=? AND status='strike' AND time>=?",uid,trace,cutoff(now(),hours)))throw Error('no_strike')
       if(!manual&&(!enabled||count(uid)<threshold))throw Error('state_changed')
       if(!run("INSERT OR IGNORE INTO holds VALUES(?,?,'disabling')",uid,trace).changes)throw Error('review_required')
     }else{
       if(!run("UPDATE holds SET stage='enabling' WHERE uid=? AND stage='disabled'",uid).changes)throw Error('not_owned')
     }
-    return run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,?,?,?,'pending')",uid,kind,now(),trace).lastInsertRowid
+    const actionID=run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,?,?,?,'pending')",uid,kind,now(),trace).lastInsertRowid
+    run('INSERT INTO operators VALUES(?,?)',actionID,actor)
+    return actionID
   })
   try{
     await manage(uid,kind)
@@ -68,7 +72,7 @@ async function handle(e){
   const row=page.items[0]
   const targeted=targets.has(row.user_id)&&targets.get(row.user_id)===row.username
   const user=targeted?await getUser(row.user_id):null
-  const allowed=enabled&&eligible(user,targets)&&user.id===row.user_id&&user.status===1
+  const allowed=enabled&&policy.users.includes(row.user_id)&&eligible(user,targets)&&user.id===row.user_id&&user.status===1
   if(!accept(e,row,allowed))return
   log('strike',{uid:row.user_id,trace:e.trace,count:count(row.user_id)})
 }
@@ -93,7 +97,7 @@ async function tick(){
       if(err.message!=='missing_log')log('lookup_error',{reason:reason(err)})
     }
   }
-  if(enabled)for(const uid of targets.keys()){
+  if(enabled)for(const uid of policy.users){
     if(count(uid)<threshold||one("SELECT 1 FROM holds WHERE uid=?",uid))continue
     const last=one("SELECT trace FROM events WHERE uid=? AND status='strike' ORDER BY time DESC LIMIT 1",uid)
     try{await action(uid,'disable',last.trace,false)}
@@ -102,10 +106,52 @@ async function tick(){
   run("INSERT OR REPLACE INTO meta VALUES('heartbeat',?)",now())
 }
 
+function update(body,actor){
+  const next=savePolicy(body,targets,actor)
+  policy=next
+  enabled=next.enabled
+  threshold=next.threshold
+  hours=next.hours
+  return policy
+}
+
+function dismiss(trace,actor){
+  tx(()=>{
+    const e=one("SELECT * FROM events WHERE trace=? AND status IN ('review','strike','unresolved','pending','mismatch','ambiguous','clock_mismatch')",trace)
+    if(!e||one('SELECT 1 FROM holds WHERE uid=?',e.uid))throw Error('review_required')
+    run("UPDATE events SET status='dismissed' WHERE trace=?",trace)
+    const id=run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,'dismiss',?,?,'ok')",e.uid,now(),trace).lastInsertRowid
+    run('INSERT INTO operators VALUES(?,?)',id,actor)
+  })
+}
+
+async function decide({action:kind,uid,trace},actor){
+  if(kind==='dismiss')return dismiss(trace,actor)
+  if(!targets.has(uid))throw Error('not_allowed')
+  if(kind==='release')return action(uid,'enable',null,true,actor)
+  if(kind==='ban')return action(uid,'disable',trace,true,actor)
+  throw Error('not_allowed')
+}
+
+async function report(){
+  let guardVersion=0
+  try{
+    const res=await fetch('http://guard:8090/health',{signal:AbortSignal.timeout(1600),redirect:'error'})
+    if(res.ok)guardVersion=Number(await res.text())
+  }catch{/* dashboard still works when the scanner is unavailable */}
+  return {policy,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
+    targets:[...targets].map(([uid,name])=>({uid,name,strikes:count(uid)})),
+    holds:all('SELECT * FROM holds'),channels,
+    actions:all('SELECT a.*,o.actor FROM actions a LEFT JOIN operators o ON a.id=o.action_id ORDER BY a.id DESC LIMIT 100'),
+    events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500'),
+    stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users, COUNT(CASE WHEN source='guard' THEN 1 END) guard FROM events WHERE time>=?",cutoff(now(),24))}
+}
+
 async function main(){
   const [cmd='watch',arg]=process.argv.slice(2)
   if(cmd==='watch'){
     run("INSERT OR IGNORE INTO meta VALUES('since',?)",now())
+    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide})
     log('policy',{enabled,threshold,hours,targets:[...targets.keys()]})
     for(;;){
       try{await tick()}catch(err){log('poll_error',{reason:reason(err)}); await sleep(4000)}
@@ -130,15 +176,7 @@ async function main(){
     if(!e)throw Error('no_strike')
     return action(e.uid,'disable',arg,true)
   }
-  if(cmd==='dismiss'){
-    tx(()=>{
-      const e=one("SELECT * FROM events WHERE trace=? AND status IN ('review','strike','unresolved','pending')",arg)
-      if(!e||one('SELECT 1 FROM holds WHERE uid=?',e.uid))throw Error('review_required')
-      run("UPDATE events SET status='dismissed' WHERE trace=?",arg)
-      run("INSERT INTO actions(uid,kind,time,trace,result) VALUES(?,'dismiss',?,?,'ok')",e.uid,now(),arg)
-    })
-    return
-  }
+  if(cmd==='dismiss')return dismiss(arg,0)
   throw Error('invalid_action')
 }
 try{await main()}catch(err){log('refused',{reason:reason(err)});process.exitCode=1}

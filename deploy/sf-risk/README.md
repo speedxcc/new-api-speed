@@ -36,8 +36,19 @@ proxy_intercept_errors off;
 proxy_next_upstream off;
 ```
 
-运行容器中使用 `node worker.mjs report` 查看最近 100 条事件、40 条处置、当前计数、心跳和待核实状态。使用 `dismiss <trace>` 撤销未处置的误报，`ban <trace>` 人工处置白名单中仍在窗口内的有效 strike，`release <uid>` 手动解除已确认的本服务封禁。均作为 worker.mjs 的参数。Docker 操作权限就是本实验的管理权限，没有对外开放管理接口。
+运行容器中使用 `node worker.mjs report` 查看最近 100 条事件、40 条处置、当前计数、心跳和待核实状态。使用 `dismiss <trace>` 撤销未处置的误报，`ban <trace>` 人工处置白名单中仍在窗口内的有效 strike，`release <uid>` 手动解除已确认的本服务封禁。均作为 worker.mjs 的参数。这些命令供本地 Docker 操作员使用。页面管理通过下文的 New API 鉴权接口进行，内部服务不向宿主机开放管理端口。
 
 ## 限制
 
 规则只检查收到的文本。技术讨论可能误报，隐晦意图可能漏报。不能由此判定客户端逆向、协议来源或全部限制规避行为。不得将实验阈值直接用于生产。未覆盖 WebSocket、多副本、长时间故障和生产吞吐量。实际部署前需独立评估日志保留、专用身份的权限、传输加密、人工申诉、精确率和回滚方案。
+
+## New API 风控中心（本机）
+
+从 New API 的管理员菜单打开「风控中心」（/risk-center）。需要超级管理员浏览器会话，拒绝普通账号、普通管理员及 PAT。登录身份与二次验证复用 New API，手动封禁和解封需要绑定目标 ID 及具体操作的一次性证明。页面每 15 秒更新一次。管理员通过 /api/risk-center 调用固定的内部服务地址，禁止透传浏览器凭据和自动跟随重定向。SF_RISK_SECRET 应由本地安全随机生成至少 32 字符，只提供给 newapi 和 risk，不传给 guard 或浏览器。
+
+- 风险事件按时间倒序展示最近 500 条，支持按前台请求号、审计 ID、用户 ID、令牌编号和模型过滤。只显示事件元数据。上方 24 小时统计独立于计次时长，撤销不会抹去原始拦截事实。
+- 检测规则包含四个中英文规则组与自定义短语。任何归一化短语命中优先拦截。草稿试跑在服务内部执行，不调用模型，不产生风控事件。这里仅配置本机 Guard，Sub2API 关键词独立生效。
+- 在封禁策略中配置自动开关、窗口 1–168 小时、阈值 2–100 次和 TARGETS 范围内的账号。关闭自动封禁不影响请求拦截。窗口内仍有效的计次会参与更新后的判定，可能立即触发封禁。解封需要手动操作。共享上游自动封禁保持关闭。
+- 保存一次同时提交两个配置页。修改先在服务端校验，经版本检查后原子替换 /policy/settings.json。策略卷仅 risk 可写，guard 以只读方式加载。已保存值优先于初始环境默认值。不要在有策略时直接删除 TARGETS 中的账号，先在页面取消选中。策略历史保留 30 次字段摘要，处置记录列出最近 100 次。
+- 不要公开 8090/8091，也不要把测试栈直接搬到生产。业务进程为单实例；没有做分布式写锁。管理接口、界面和服务需要一起部署到本机。
+- 检查指令包括 node --test（本目录），bun run test src/features/risk-center、bun check -b（web），以及根目录 Dockerfile 构建。身份验证设计参考 [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。本地验证已覆盖角色拒绝、管理操作授权、证明重用拒绝、版本冲突和配置持久化，不代表完成安全认证。
