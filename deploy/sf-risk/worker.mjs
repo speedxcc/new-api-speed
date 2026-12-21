@@ -3,6 +3,7 @@ import {loadPolicy,savePolicy} from './config.mjs'
 import {startAdmin} from './admin.mjs'
 import {labClient,keywordService} from './keywords.mjs'
 import pg from 'pg'
+import {readerConfig} from './reader.mjs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseTargets,eligible,match,cutoff} from './policy.mjs'
 import {openStore} from './store.mjs'
@@ -19,8 +20,7 @@ const db=openStore('/state/events.sqlite')
 const {run,one,all,tx,accept}=db
 const log=(event,detail)=>console.log(JSON.stringify({event,...detail}))
 const reason=e=>/^(?:api_[a-z]+_\d+|invalid_action|operator_verification|no_proof|status_unconfirmed|not_allowed|not_owned|not_eligible|no_strike|state_changed|review_required)$/.test(e.message)?e.message:'dependency_unavailable'
-const pgPool=new pg.Pool({host:'db',database:'sublab',user:'risk_reader',password:env.READER_PW,max:1,
-  connectionTimeoutMillis:4000,statement_timeout:5000,idleTimeoutMillis:15000})
+const pgPool=new pg.Pool({...readerConfig(env),max:1,idleTimeoutMillis:15000})
 pgPool.on('error',()=>log('postgres_disconnected',{}))
 const {action,expire,enforce,warning,progress,holds}=enforcement({db,targets,current:()=>policy,getUser,manage,now,log,reason})
 const count=uid=>progress(uid).strikes

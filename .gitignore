@@ -50,3 +50,5 @@ go.work.sum
 
 # 本地调试临时文件
 ch_data.json
+/deploy/sf-risk/ops/settings.json
+/deploy/sf-risk/ops/deployments/

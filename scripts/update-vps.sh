@@ -13,6 +13,11 @@
 # ===========================================================================
 
 set -e
+# Keep the stock pull-only updater unchanged unless explicitly selected.
+if [[ "${1:-}" == "--with-risk" ]]; then
+    shift
+    exec bash "$(dirname "$0")/deploy-risk.sh" "$@"
+fi
 
 # ===== 配置（按你的实际环境修改）=====
 IMAGE="ghcr.io/speedxcc/new-api-speed"

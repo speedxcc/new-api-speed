@@ -1,4 +1,4 @@
-const api='http://newapi:3000/api/'
+const api=(process.env.SF_NEWAPI_URL||'http://newapi:3000')+'/api/'
 let token,loginAt=0
 
 async function request(path,data,proof){
@@ -18,7 +18,7 @@ async function request(path,data,proof){
 export async function session(){
   if(token&&Date.now()-loginAt<8*60*1000)return
   token=null
-  const data=await request('user/login',{username:'riskoperator',password:process.env.OPERATOR_PW})
+  const data=await request('user/login',{username:process.env.SF_OPERATOR||'riskoperator',password:process.env.OPERATOR_PW})
   if(data.user?.role!==10||!data.access_token)throw Error('operator_verification')
   token=data.access_token
   loginAt=Date.now()

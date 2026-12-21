@@ -1,0 +1,29 @@
+{
+  "health_url": "http://127.0.0.1:3000/api/status",
+  "branch": "feature/sub2api-risk-control",
+  "project": "newapi_xjh4",
+  "compose": "/www/dk_project/dk_app/newapi/newapi_xjh4/docker-compose.yml",
+  "service": "new-api",
+  "app_network": "newapi_xjh4_default",
+  "sub_network": "sub2api_default",
+  "sub_host": "sub2api",
+  "sub_port": 8080,
+  "pg_host": "postgres",
+  "pg_port": 5432,
+  "pg_database": "sub2api",
+  "pg_container": "",
+  "pg_owner": "",
+  "operator": "riskoperator",
+  "channels": [],
+  "shared_user_id": 0,
+  "shared_key_id": 0,
+  "targets": "",
+  "nginx_image": "nginx:stable-alpine",
+  "secrets": {
+    "SF_RISK_SECRET": "",
+    "READER_PW": "",
+    "OPERATOR_PW": "",
+    "SF_SUB_ADMIN_EMAIL": "",
+    "SF_SUB_ADMIN_PASSWORD": ""
+  }
+}

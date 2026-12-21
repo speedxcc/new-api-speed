@@ -1,6 +1,6 @@
 # Sub2API 审计与 New API 用户处置服务
 
-本机实验用。基线为 merge-upstream-quota 的 e8609c0。网关版本为 New API v1.0.0-rc.23-speed.1 与 Sub2API 0.2.30。服务独立部署，不需要修改网关表结构或认证流程。
+单机联合更新工具、原脚本接入和部署限制见 [部署说明](ops/README.md)。下文介绍本地实验环境，基线为 merge-upstream-quota 的 e8609c0。网关版本为 New API v1.0.0-rc.23-speed.1 与 Sub2API 0.2.30。服务独立部署，不需要修改网关表结构或认证流程。
 
 ## 组件
 

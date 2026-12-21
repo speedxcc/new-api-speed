@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 
-// Only the local lab worker authenticates to the fixed service. Never proxy a client URL or header.
+// Only the worker authenticates to a configured service. Never proxy a client URL or header.
 export function labClient(env, send = fetch) {
   let session, login, retryAt = 0
   async function request(path, method, body, token) {
-    const res = await send('http://sub2api:8080/api/v1/' + path, {
+    const res = await send((env.SF_SUB_URL||'http://sub2api:8080')+'/api/v1/' + path, {
       method, redirect: 'error', signal: AbortSignal.timeout(3500),
       headers: {'Content-Type':'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})},
       body: body && JSON.stringify(body),
@@ -16,9 +16,11 @@ export function labClient(env, send = fetch) {
     return json.data
   }
   async function signIn() {
-    if (!env.SF_LAB_SUB_PASSWORD || Date.now() < retryAt) throw Error('unavailable')
+    const password=env.SF_SUB_ADMIN_PASSWORD||env.SF_LAB_SUB_PASSWORD
+    const email=env.SF_SUB_ADMIN_EMAIL||(env.SF_LAB_SUB_PASSWORD?'admin@sflab.test':'')
+    if (!password || !email || Date.now() < retryAt) throw Error('unavailable')
     retryAt = Date.now() + 60000
-    const auth = await request('auth/login','POST',{email:'admin@sflab.test',password:env.SF_LAB_SUB_PASSWORD})
+    const auth = await request('auth/login','POST',{email,password})
     if (typeof auth.access_token !== 'string' || !auth.access_token) throw Error('unavailable')
     session = auth.access_token
   }

@@ -9,6 +9,7 @@ export function startAdmin({secret,report,update,targets,decide,warning,keywords
   const server=http.createServer(async(req,res)=>{
     const reply=body=>res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(body))
     const key=Buffer.from(req.headers['x-risk-secret']??'')
+    if(req.method==='GET'&&req.url==='/health'&&key.length===expected.length&&timingSafeEqual(key,expected))return reply({success:true})
     const actor=Number(req.headers['x-risk-actor'])
     if(!Number.isSafeInteger(actor)||actor<1||key.length!==expected.length||!timingSafeEqual(key,expected))return res.writeHead(403).end()
     try{

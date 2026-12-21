@@ -10,3 +10,7 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+**/.env
+**/.env.*
+deploy/sf-risk/ops/settings.json
+deploy/sf-risk/ops/deployments
