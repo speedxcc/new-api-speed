@@ -43,7 +43,14 @@ class DeploymentTests(unittest.TestCase):
                     ('app', {**labels, **changed}), ('risk', {deploy.REVISION: '2' * 40})]) as pull:
                 with self.assertRaisesRegex(RuntimeError, expected):
                     deploy.pull_pair(self.c, rev)
-                self.assertEqual(pull.call_args_list[0].args[0], 'ghcr.io/speedxcc/new-api-speed:sha-' + rev)
+                self.assertEqual(pull.call_args_list[0].args[0], 'ghcr.io/speedxcc/new-api-speed:risk-stable')
+
+    def test_non_production_can_select_candidate(self):
+        for channel in ('risk-dev', 'risk-staging'):
+            with patch.object(deploy, 'pull_image', return_value=('app', {})) as pull:
+                with self.assertRaisesRegex(RuntimeError, 'revision'):
+                    deploy.pull_pair({**self.c, 'release_channel': channel}, 'a' * 40)
+                pull.assert_called_once_with('ghcr.io/speedxcc/new-api-speed:sha-' + 'a' * 40)
 
     def test_no_pull_for_untrusted_references(self):
         with patch.object(deploy, 'pull_image') as pull:

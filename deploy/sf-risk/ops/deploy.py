@@ -92,10 +92,13 @@ def pull_image(ref):
 def pull_pair(c, revision=None):
     base = c['image_owner']
     require(base in ('ghcr.io/speedxcc', '127.0.0.1:15050/speedxcc'), 'Unknown image owner')
-    require(c['release_channel'] in ('risk-stable', 'risk-dev'), 'Unknown release channel')
+    require(c['release_channel'] in ('risk-stable', 'risk-dev', 'risk-staging'), 'Unknown release channel')
     if revision is not None:
         require(re.fullmatch('[a-f0-9]{40}', revision), 'Specify a full 40-character Git SHA')
-    tag = 'sha-' + revision if revision is not None else c['release_channel']
+    # In production a SHA is an assertion, never a way around promotion.
+    tag = c['release_channel']
+    if revision is not None and tag != 'risk-stable':
+        tag = 'sha-' + revision
     app_id, labels = pull_image(base + '/new-api-speed:' + tag)
     rev = labels.get(REVISION, '')
     require(re.fullmatch('[a-f0-9]{40}', rev) and (revision is None or rev == revision),

@@ -1,14 +1,9 @@
-name: Release Docker Image (GHCR)
+name: Build GHCR candidate
 
 on:
   push:
     branches: [main, feature/sub2api-risk-control]
   workflow_dispatch:
-    inputs:
-      version_tag:
-        description: '可选的 New API 版本标签，仅 main 分支可用'
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -32,24 +27,20 @@ jobs:
     env:
       OWNER: ghcr.io/speedxcc
       TAG: sha-${{ github.sha }}
-      VERSION_TAG: ${{ inputs.version_tag }}
-      CHANNEL: ${{ github.ref == 'refs/heads/main' && 'risk-stable' || 'risk-dev' }}
+      RC: rc-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Check deployment tools and package the server entry
         run: |
-          if [[ -n "$VERSION_TAG" ]]; then
-            [[ "$CHANNEL" == risk-stable && "$VERSION_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
-            [[ "$VERSION_TAG" != risk-* && "$VERSION_TAG" != sha-* && "$VERSION_TAG" != latest ]]
-          fi
+          python3 -B scripts/test_ghcr.py
           python3 -B deploy/sf-risk/ops/test_deploy.py
           for f in scripts/deploy-risk.sh deploy/sf-risk/ops/server.sh; do bash -n "$f"; done
           git archive --format=tar.gz -o "$RUNNER_TEMP/speedfaster-ops.tar.gz" HEAD \
             scripts/deploy-risk.sh deploy/sf-risk/events.sql deploy/sf-risk/ops
       - uses: actions/upload-artifact@v4
         with:
-          name: speedfaster-ops-${{ github.sha }}
+          name: speedfaster-ops-${{ env.RC }}
           path: ${{ runner.temp }}/speedfaster-ops.tar.gz
           if-no-files-found: error
       - uses: docker/setup-buildx-action@v3
@@ -97,22 +88,14 @@ jobs:
           cache-from: type=gha,scope=new-api-speed
           cache-to: type=gha,scope=new-api-speed,mode=max
 
-      - name: Promote only the tested pair at the branch tip
+      - name: Verify the published pair and record immutable references
         env:
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           RISK_DIGEST: ${{ steps.risk.outputs.digest }}
         run: |
-          [[ "$APP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]]
-          app="$OWNER/new-api-speed"
-          tags=(-t "$app:$CHANNEL")
-          if [[ "$CHANNEL" == risk-stable ]]; then
-            tags+=(-t "$app:latest" -t "$app:sha-${GITHUB_SHA:0:7}")
-            if [[ -n "$VERSION_TAG" ]]; then tags+=(-t "$app:$VERSION_TAG"); fi
-          fi
-          docker buildx imagetools create "${tags[@]}" "$app@$APP_DIGEST"
-          {
-            echo "### $CHANNEL · $GITHUB_SHA"
-            echo "- $app@$APP_DIGEST"
-            echo "- $OWNER/sf-risk@$RISK_DIGEST"
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ghcr-release.py candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifest-${{ env.RC }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error
