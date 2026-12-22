@@ -1,5 +1,5 @@
 import test from 'node:test'
-import {keyRoutes,allowedChannels} from './routes.mjs'
+import {keyRoutes,allowedChannels,readBlocks} from './routes.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -26,6 +26,30 @@ test('trace and type match exactly',()=>{
   assert.equal(check({created_at:1200}),'clock_mismatch')
   assert.equal(check({}, {...e,source:'Allow'}),'invalid_event')
   assert.equal(check({}, {...e,trace:' ' }),'invalid_event')
+})
+test('native events require a unique matching failed request',()=>{
+  for(const source of ['keyword','native']){
+    const event={...e,source}
+    assert.equal(check({},event),'matched')
+    assert.equal(check({type:2},event),'mismatch')
+    assert.equal(check({channel:9},event),'mismatch')
+    assert.equal(match(event,{total:2,items:[row,row]},[5],1000),'ambiguous')
+  }
+  assert.equal(check({}, {...e,source:'observe'}),'invalid_event')
+})
+test('audit reader selects explicit direct sources unless Guard is opted in',async()=>{
+  const routes=keyRoutes({SF_KEY_ROUTES:JSON.stringify([
+    {key_id:5,user_id:4,channels:[7]},{key_id:12,user_id:8,channels:[9]}
+  ])})
+  for(const flag of [undefined,false,'false',true]){
+    const pool={async query(sql,params){
+      assert.match(sql,/e\.source=ANY\(\$5::text\[\]\)/)
+      assert.deepEqual(params.slice(0,4),[5,10,[5,12],[4,8]])
+      assert.deepEqual(params[4],flag===true?['keyword','native','guard']:['keyword','native'])
+      return {rows:[]}
+    }}
+    assert.deepEqual(await readBlocks(pool,routes,5,10,flag),[])
+  }
 })
 test('retry missing log, review duplicates',()=>{
   for(const [total,status] of [[0,'pending'],[2,'ambiguous']])assert.equal(match(e,{...page,total},[5],1000),status)

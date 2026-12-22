@@ -1,6 +1,6 @@
 // Runs inside the worker. Never log HTTP responses or database connection details.
 import pg from 'pg'
-import {session} from '../gateway.mjs'
+import {session,logout} from '../gateway.mjs'
 import {readPolicy} from '../config.mjs'
 import {readerConfig} from '../reader.mjs'
 import {DatabaseSync} from 'node:sqlite'
@@ -17,7 +17,11 @@ async function check(){
     }finally{await db.end()}
     return
   }
-  if(step==='operator')return session()
+  if(step==='operator'){
+    await session()
+    await logout()
+    return
+  }
   if(step==='heartbeat'){
     const db=new DatabaseSync('/state/events.sqlite',{readOnly:true})
     const time=db.prepare("SELECT value FROM meta WHERE key='heartbeat'").get()?.value
@@ -27,8 +31,12 @@ async function check(){
   }
   const fetchLocal=(url,headers)=>fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(3500)})
   if(step==='app'){
-    const res=await fetchLocal(env.SF_NEWAPI_URL+'/api/status')
+    const res=await fetchLocal((env.SF_NEWAPI_URL||'http://newapi:3000')+'/api/status')
     if(!res.ok||!(await res.json()).success)throw Error()
+    // Check both ends of the direct route without relaying a billable request.
+    const upstream=await fetchLocal((env.SF_SUB_URL||'http://sub2api:8080')+'/health')
+    if(!upstream.ok)throw Error()
+    await upstream.body?.cancel()
   }else if(step==='guard'){
     const res=await fetchLocal('http://guard:8090/health')
     if(!res.ok||Number(await res.text())!==readPolicy().version)throw Error()

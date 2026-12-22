@@ -31,9 +31,10 @@ export async function readBlocks(pool,routes,start,end,guardEnabled=false){
     JOIN unnest($3::bigint[],$4::bigint[]) AS allowed(k,u)
       ON e.api_key_id=allowed.k AND e.user_id=allowed.u
     WHERE occurred_at >= to_timestamp($1) AND occurred_at < to_timestamp($2)
-      AND ($5::boolean OR e.source<>'guard')
+      AND e.source=ANY($5::text[])
       AND trace ~ '^[a-f0-9]{32}$' ORDER BY event_time,trace`,
-    [start,end,routes.rows.map(r=>r.key_id),routes.rows.map(r=>r.user_id),guardEnabled])
+    [start,end,routes.rows.map(r=>r.key_id),routes.rows.map(r=>r.user_id),
+      guardEnabled===true ? ['keyword','native','guard'] : ['keyword','native']])
   return result.rows
 }
 

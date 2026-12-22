@@ -8,7 +8,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {parseTargets,eligible,match,cutoff} from './policy.mjs'
 import {keyRoutes,readBlocks,allowedChannels} from './routes.mjs'
 import {openStore} from './store.mjs'
-import {manage,getUser,lookup} from './gateway.mjs'
+import {manage,getUser,lookup,logout} from './gateway.mjs'
 
 const env=process.env
 const guardEnabled=env.SF_GUARD_ENABLED==='true'
@@ -115,13 +115,20 @@ async function main(){
   const [cmd='watch',arg]=process.argv.slice(2)
   if(cmd==='watch'){
     run("INSERT OR IGNORE INTO meta VALUES('since',?)",now())
-    if(env.SF_RISK_SECRET)startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,warning,keywords:keywordService(labClient(env),db)})
+    const server=env.SF_RISK_SECRET&&startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,warning,keywords:keywordService(labClient(env),db)})
     log('policy',{enabled,threshold,hours,targets:[...targets.keys()]})
-    for(;;){
+    const stop=new AbortController()
+    const shutdown=()=>stop.abort()
+    process.once('SIGTERM',shutdown)
+    process.once('SIGINT',shutdown)
+    while(!stop.signal.aborted){
+      let delay=1500
       try{await expire()}catch(err){log('expiry_error',{reason:reason(err)})}
-      try{await tick()}catch(err){log('poll_error',{reason:reason(err)}); await sleep(4000)}
-      await sleep(1500)
+      try{await tick()}catch(err){log('poll_error',{reason:reason(err)});delay+=4000}
+      await sleep(delay,undefined,{signal:stop.signal}).catch(err=>{if(!stop.signal.aborted)throw err})
     }
+    if(server)await new Promise(resolve=>server.close(resolve))
+    return
   }
   if(cmd==='health'){
     const last=one("SELECT value FROM meta WHERE key='heartbeat'")?.value
@@ -145,4 +152,8 @@ async function main(){
   throw Error('invalid_action')
 }
 try{await main()}catch(err){log('refused',{reason:reason(err)});process.exitCode=1}
-finally{await pgPool.end();db.close()}
+finally{
+  try{await logout()}catch{log('operator_logout_failed',{})}
+  await pgPool.end()
+  db.close()
+}

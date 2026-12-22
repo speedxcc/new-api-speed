@@ -1,27 +1,61 @@
 const api=(process.env.SF_NEWAPI_URL||'http://newapi:3000')+'/api/'
-let token,loginAt=0
+const origin=new URL(api).origin
+let token,refresh,renewAt=0,opening
+
+function forget(){
+  token=refresh=undefined
+  renewAt=0
+}
 
 async function request(path,data,proof){
   const headers={'Content-Type':'application/json'}
-  if(token)headers.Authorization='Bearer '+token
+  const auth=path.startsWith('user/auth/')
+  const access=token
+  if(access&&path!=='user/auth/refresh')headers.Authorization='Bearer '+access
+  if(auth){
+    headers.Origin=origin
+    if(refresh)headers.Cookie=refresh
+  }
   if(proof)headers['X-Security-Proof']=proof
   const res=await fetch(api+path,{redirect:'error',headers,method:data?'POST':'GET',
     body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(6000)})
   const body=await res.json()
   if(!res.ok||!body.success){
-    if(res.status===401||res.status===403)token=null
+    if(access===token&&res.status===401){
+      if(auth)forget()
+      else renewAt=0
+    }
     throw Error('api_'+path.split(/[/?]/)[0]+'_'+res.status)
+  }
+  if(path==='user/login'||path==='user/auth/refresh'){
+    // Keep only this session's rotating HttpOnly cookie in process memory.
+    const cookie=res.headers.getSetCookie().find(v=>v.startsWith('new_api_refresh='))
+    if(cookie)refresh=cookie.split(';',1)[0]
   }
   return body.data
 }
 
-export async function session(){
-  if(token&&Date.now()-loginAt<8*60*1000)return
-  token=null
-  const data=await request('user/login',{username:process.env.SF_OPERATOR||'riskoperator',password:process.env.OPERATOR_PW})
-  if(data.user?.role!==10||!data.access_token)throw Error('operator_verification')
+async function renew(){
+  if(!refresh&&token)await logout()
+  const data=refresh ? await request('user/auth/refresh',{}) :
+    await request('user/login',{username:process.env.SF_OPERATOR||'riskoperator',password:process.env.OPERATOR_PW})
   token=data.access_token
-  loginAt=Date.now()
+  if(data.user?.role!==10||!token){
+    await logout()
+    throw Error('operator_verification')
+  }
+  renewAt=Math.min(Date.now()+8*60*1000,(data.access_expires_at||Infinity)*1000-30000)
+}
+
+export async function session(){
+  if(token&&Date.now()<renewAt)return
+  if(!opening)opening=renew().finally(()=>{opening=undefined})
+  return opening
+}
+
+export async function logout(){
+  if(!token&&!refresh)return
+  try{await request('user/auth/logout',{})}finally{forget()}
 }
 
 export async function lookup(trace){
