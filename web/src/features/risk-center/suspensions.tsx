@@ -297,8 +297,9 @@ export function Suspensions({
               ? t('Temporary suspension')
               : t('Permanent suspension')
           }
-          const source =
-            h?.source === 'keyword' ? t('Sub2API keywords') : h?.source
+          let source = h?.source
+          if (source === 'keyword') source = t('Sub2API keywords')
+          if (source === 'native') source = 'Sub2API'
           return (
             <div
               key={u.uid}

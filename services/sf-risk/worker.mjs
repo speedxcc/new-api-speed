@@ -11,6 +11,7 @@ import {openStore} from './store.mjs'
 import {manage,getUser,lookup} from './gateway.mjs'
 
 const env=process.env
+const guardEnabled=env.SF_GUARD_ENABLED==='true'
 const targets=parseTargets(env.TARGETS)
 const routes=keyRoutes(env)
 const {channels}=routes
@@ -29,7 +30,7 @@ const count=uid=>progress(uid).strikes
 
 async function handle(e){
   // Pre-upgrade pending rows have no trustworthy route. Never guess a binding.
-  const allowedForKey=allowedChannels(routes,e)
+  const allowedForKey=e.source==='guard'&&!guardEnabled ? [] : allowedChannels(routes,e)
   const page=allowedForKey.length ? await lookup(e.trace) : null
   const result=page ? match(e,page,allowedForKey,now()) : 'mismatch'
   if(result==='pending')throw Error('missing_log')
@@ -51,7 +52,7 @@ async function tick(){
   const cursor=one("SELECT value FROM meta WHERE key='cursor'")?.value??start
   const startAt=Math.max(start,cursor-180,cutoff(now(),hours))
   const t=now()
-  const rows=await readBlocks(pgPool,routes,startAt,t+1)
+  const rows=await readBlocks(pgPool,routes,startAt,t+1,guardEnabled)
   db.enqueue(rows,routes,t)
   for(const e of db.pending(now())){
     try{await handle(e)}
@@ -66,6 +67,8 @@ async function tick(){
 }
 
 function update(body,actor){
+  if(!guardEnabled && (JSON.stringify(body.groups)!==JSON.stringify(policy.groups) ||
+     JSON.stringify(body.phrases)!==JSON.stringify(policy.phrases)))throw Error('invalid_policy')
   const next=savePolicy(body,targets,actor)
   policy=next
   enabled=next.enabled
@@ -94,11 +97,11 @@ async function decide({action:kind,uid,trace,minutes,note},actor){
 
 async function report(){
   let guardVersion=0
-  try{
+  if(guardEnabled)try{
     const res=await fetch('http://guard:8090/health',{signal:AbortSignal.timeout(1600),redirect:'error'})
     if(res.ok)guardVersion=Number(await res.text())
   }catch{/* dashboard still works when the scanner is unavailable */}
-  return {policy,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
+  return {policy,guardEnabled,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
     targets:[...targets].map(([uid,name])=>({uid,name,...progress(uid),warning:warning(uid)})),
     holds:holds(),channels,
     keywordChanges:all('SELECT * FROM keyword_changes ORDER BY id DESC LIMIT 30'),

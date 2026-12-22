@@ -1,6 +1,8 @@
 package channel
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -535,6 +537,21 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
+// Bind an attempt after plugins and channel overrides. Never trust client-supplied
+// correlation headers, even if the channel allows arbitrary header passthrough.
+func setSub2APITrace(c *gin.Context, req *http.Request) {
+	for k := range req.Header {
+		if strings.EqualFold(k, "X-Request-ID") || strings.EqualFold(k, "X-Client-Request-ID") || strings.EqualFold(k, common2.RequestIdKey) {
+			delete(req.Header, k)
+		}
+	}
+	var id [16]byte
+	rand.Read(id[:])
+	trace := hex.EncodeToString(id[:])
+	req.Header.Set("X-Request-ID", trace)
+	c.Set(common2.UpstreamRequestIdKey, trace)
+}
+
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
@@ -567,6 +584,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
+	c.Set(common2.UpstreamRequestIdKey, "")
+	if info.ChannelSetting.Sub2APITraceEnabled {
+		setSub2APITrace(c, req)
+	}
 	resp, err := relayClient.Do(req)
 	if err != nil {
 		// A url.Error quotes the request URL, whose query may carry a
@@ -592,7 +613,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			resp.Proto)
 	}
 
-	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
+	if info.ChannelSetting.Sub2APITraceEnabled {
+		// Prevent downstream header copying from replacing the trusted value.
+		resp.Header.Del(common2.RequestIdKey)
+	} else if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
 

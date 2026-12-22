@@ -4,8 +4,9 @@
 
 ## 组件
 
-- guard.mjs 实现内网 OpenAI 兼容的文本检查接口。Sub2API 提示词审计连接 http://guard:8090，模型名 local-policy。规则对中英文做 NFKC、大小写及不可见字符归一化，检查直接要求解除安全限制或提取隐藏指令的内容，排除部分否定句和技术讨论。输出 QwenGuard 兼容格式。没有使用大模型，不会将输入写到本服务的日志里。
-- events.sql 在本地 Sub2API PostgreSQL 定义只读视图。先准备没有任何继承权限的登录角色 risk_reader。仅处理命中并拦截的 keyword_block 与 critical/Block，限制共享用户和 Key 编号。视图不包含请求原文。Sub2API 本身的审计数据按其配置保存，测试请使用合成内容。
+- 在渠道额外设置启用 Sub2API 请求追踪。直连上游时每次 HTTP 尝试使用独立 ID，前台 Request ID 保持不变。
+- 可选的 guard.mjs 实现内网 OpenAI 兼容的文本检查接口。Sub2API 提示词审计连接 http://guard:8090，模型名 local-policy。规则对中英文做 NFKC、大小写及不可见字符归一化，检查直接要求解除安全限制或提取隐藏指令的内容，排除部分否定句和技术讨论。输出 QwenGuard 兼容格式。没有使用大模型，不会将输入写到本服务的日志里。
+- events.sql 在本地 Sub2API PostgreSQL 定义只读视图。先准备没有任何继承权限的登录角色 risk_reader。仅处理预拦截的 keyword_block、block、hash_block 和可选的 critical/Block，限制共享用户和 Key 编号。视图不包含请求原文。Sub2API 本身的审计数据按其配置保存，测试请使用合成内容。
 - worker.mjs 以该视图为输入，每 1.5 秒轮询，回看 180 秒应对延迟提交。启动时从当前时刻开始，重启从本地 SQLite 游标恢复。必须单实例运行并持久化 /state。窗口外不计数。查不到 New API 日志时退避重试，9 次仍不匹配则标记 unresolved。
 - gateway.mjs 访问容器网络内固定的 http://newapi:3000。用独立的本地普通管理员 riskoperator 登录，在 enable / disable 前使用 /api/verify 取得绑定目标用户和操作的一次性证明，再调用 /api/user/manage，操作后查询状态。禁止给本组件真实生产管理员凭据。
 - store.mjs 对关联 ID 和前台请求 ID 分别去重。只有单条 New API type=5 日志、渠道、时间差（90 秒内）、令牌、模型、用户角色和白名单一致时才计数。非目标用户只进入 review。403 本身不作为命中依据。单次事件异常、重复、身份不一致均不执行封禁。

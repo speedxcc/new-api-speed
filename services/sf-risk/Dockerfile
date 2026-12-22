@@ -1,4 +1,5 @@
 FROM node:24-slim
+LABEL io.speedfaster.native-trace="1"
 WORKDIR /opt/risk
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && mkdir /state /policy && chown node:node /state /policy

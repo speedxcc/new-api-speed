@@ -135,7 +135,10 @@ export function Events({
           {
             id: 'rule',
             header: t('Source'),
-            cell: (e) => (e.source === 'guard' ? 'Guard' : t('Keyword')),
+            cell: (e) => {
+              if (e.source === 'guard') return 'Guard'
+              return e.source === 'native' ? 'Sub2API' : t('Keyword')
+            },
           },
           {
             id: 'model',

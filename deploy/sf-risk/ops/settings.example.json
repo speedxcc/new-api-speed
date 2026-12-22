@@ -19,7 +19,8 @@
   "shared_user_id": 0,
   "shared_key_id": 0,
   "targets": "",
-  "nginx_image": "nginx:stable-alpine",
+  "guard_enabled": false,
+  "direct_channels_ready": false,
   "secrets": {
     "SF_RISK_SECRET": "",
     "READER_PW": "",

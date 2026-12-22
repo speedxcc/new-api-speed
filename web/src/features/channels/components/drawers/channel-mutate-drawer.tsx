@@ -341,6 +341,7 @@ const SENSITIVE_FORM_FIELDS = [
   'sub2api_admin_key',
   'http_protocol',
   'http2_connection_shards',
+  'sub2api_trace_enabled',
   'tls_insecure_skip_verify',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
@@ -1532,7 +1533,9 @@ export function ChannelMutateDrawer({
       } catch {
         return
       }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return
+      }
       for (const [from, to] of Object.entries(parsed)) {
         if (typeof to !== 'string' || !from.trim() || !to.trim()) continue
         aliasSet.add(from.trim())
@@ -5103,6 +5106,29 @@ export function ChannelMutateDrawer({
                 {taskPollingFields}
                 {proxyFields}
                 {sub2apiAdminKeyFields}
+                <FormField
+                  control={form.control}
+                  name='sub2api_trace_enabled'
+                  render={({ field }) => (
+                    <FormItem className='flex items-center justify-between gap-4'>
+                      <div className='space-y-0.5'>
+                        <FormLabel>{t('Sub2API request tracing')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Generate a trusted ID for each HTTP attempt to match Sub2API audit events. Enable only for direct Sub2API channels.'
+                          )}
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          disabled={sensitiveLocked}
+                          checked={field.value === true}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
                 {httpProtocolFields}
                 {httpShardsFields}
                 {tlsInsecureSkipVerifyFields}

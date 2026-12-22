@@ -108,7 +108,7 @@ class DeploymentTests(unittest.TestCase):
             docker.assert_called_once_with('pull', '--quiet', 'ghcr.io/speedxcc/sf-risk@' + pair['risk']['digest'], timeout=1200)
 
     def test_failed_partial_rollout_only_restores_worker_and_guard(self):
-        before = dict(app_id='a', risk_id='r1', proxy_id='p', trace_config='config', ref='main')
+        before = dict(app_id='a', risk_id='r1', native_trace=True, guard_enabled=True, ref='main')
         after = {**before, 'risk_id': 'r2'}
         with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
                 patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), patch.object(deploy, 'images', side_effect=[before, after]):
@@ -126,7 +126,12 @@ class DeploymentTests(unittest.TestCase):
     def test_overlay_is_scoped_and_does_not_store_passwords(self):
         current = deploy.overlay(self.c, self.path, 'app:v', 'risk:v')
         services = current['services']
-        self.assertEqual(set(services), {'new-api', 'risk', 'guard', 'sf-trace'})
+        self.assertEqual(set(services), {'new-api', 'risk'})
+        self.assertEqual(services['risk']['environment']['SF_GUARD_ENABLED'],'false')
+        self.assertFalse((self.path/'trace.conf').exists())
+        services = deploy.overlay({**self.c,'guard_enabled':True},self.path,'app:v','risk:v')['services']
+        self.assertEqual(set(services), {'new-api','risk','guard'})
+        self.assertEqual(services['risk']['environment']['SF_GUARD_ENABLED'],'true')
         self.assertFalse(any('ports' in service for service in services.values()))
         self.assertNotIn('test-operator-only', json.dumps(current))
         self.assertNotIn('test-reader-only', json.dumps(current))
@@ -134,7 +139,6 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(services['risk']['environment']['AUTO_DISABLE'], 'false')
         self.assertIn('sfpolicy:/policy:ro', services['guard']['volumes'])
         self.assertIn('sfstate:/state', services['risk']['volumes'])
-        self.assertIn('proxy_set_header X-Request-ID $request_id;', (self.path / 'trace.conf').read_text())
         self.c['sub_network'] = self.c['app_network']
         self.assertEqual(len(deploy.overlay(self.c, self.path, 'app:v', 'risk:v')['networks']), 1)
 

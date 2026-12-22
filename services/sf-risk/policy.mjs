@@ -15,7 +15,7 @@ export function parseTargets(value=''){
 }
 
 export function match(event,page,channels,now){
-  if(!tracePattern.test(event.trace)||!['keyword','guard'].includes(event.source))return 'invalid_event'
+  if(!tracePattern.test(event.trace)||!['keyword','native','guard'].includes(event.source))return 'invalid_event'
   if(page.total===0)return 'pending'
   if(page.total!==1 || page.items?.length!==1)return 'ambiguous'
   const row=page.items[0]

@@ -43,6 +43,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'sub2api_admin_key',
   'http_protocol',
   'http2_connection_shards',
+  'sub2api_trace_enabled',
   'tls_insecure_skip_verify',
   'system_prompt',
   'system_prompt_override',

@@ -64,6 +64,7 @@ export type Report = {
       threshold: number
     }>
   }
+  guardEnabled?: boolean
   guardVersion: number
   now: number
   heartbeat: number

@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Sub2API request tracing": "Трассировка запросов Sub2API",
+    "Generate a trusted ID for each HTTP attempt to match Sub2API audit events. Enable only for direct Sub2API channels.": "Создавать доверенный ID каждой попытки HTTP для сопоставления с аудитом. Только для прямых каналов Sub2API.",
+    "Native mode \u00b7 Guard off": "Встроенный режим · Guard выключен",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -23,7 +23,7 @@ export function keyRoutes(env){
   return {rows,byKey,channels:[...channels]}
 }
 
-export async function readBlocks(pool,routes,start,end){
+export async function readBlocks(pool,routes,start,end,guardEnabled=false){
   // Zip the two arrays. Two independent IN filters would also admit cross-user pairs.
   const result=await pool.query(`SELECT trace,source,event_time::int8 AS time,model,
         e.api_key_id,e.user_id
@@ -31,8 +31,9 @@ export async function readBlocks(pool,routes,start,end){
     JOIN unnest($3::bigint[],$4::bigint[]) AS allowed(k,u)
       ON e.api_key_id=allowed.k AND e.user_id=allowed.u
     WHERE occurred_at >= to_timestamp($1) AND occurred_at < to_timestamp($2)
+      AND ($5::boolean OR e.source<>'guard')
       AND trace ~ '^[a-f0-9]{32}$' ORDER BY event_time,trace`,
-    [start,end,routes.rows.map(r=>r.key_id),routes.rows.map(r=>r.user_id)])
+    [start,end,routes.rows.map(r=>r.key_id),routes.rows.map(r=>r.user_id),guardEnabled])
   return result.rows
 }
 

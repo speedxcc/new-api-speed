@@ -13,6 +13,7 @@ import (
 )
 
 type ChannelSettings struct {
+	Sub2APITraceEnabled       bool   `json:"sub2api_trace_enabled,omitempty"`
 	TaskPluginKey             string `json:"task_plugin_key,omitempty"`
 	ForceFormat               bool   `json:"force_format,omitempty"`
 	ThinkingToContent         bool   `json:"thinking_to_content,omitempty"`

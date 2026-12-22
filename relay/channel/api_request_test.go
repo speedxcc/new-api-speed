@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	appcommon "github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -215,5 +216,47 @@ func TestToWebSocketURL(t *testing.T) {
 		"ws://127.0.0.1:3000/backend-api/codex/responses": "ws://127.0.0.1:3000/backend-api/codex/responses",
 	} {
 		assert.Equal(t, want, toWebSocketURL(input), input)
+	}
+}
+
+func TestSub2APITracePerAttempt(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Set(appcommon.RequestIdKey, "front")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(appcommon.RequestIdKey, "upstream")
+		w.Header().Set("Seen-Trace", r.Header.Get("X-Request-ID"))
+		w.Header().Set("Seen-Client", r.Header.Get("X-Client-Request-ID"))
+		w.Header().Set("Seen-One", r.Header.Get(appcommon.RequestIdKey))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+	var prev string
+	for _, enabled := range []bool{true, true, false} {
+		info.ChannelSetting.Sub2APITraceEnabled = enabled
+		req, err := http.NewRequest(http.MethodPost, server.URL, nil)
+		require.NoError(t, err)
+		req.Header.Set("X-Request-ID", "untrusted")
+		req.Header["x-client-request-id"] = []string{"spoof"}
+		req.Header.Set(appcommon.RequestIdKey, "caller")
+		resp, err := DoRequest(c, req, info)
+		require.NoError(t, err)
+		resp.Body.Close()
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		id := c.GetString(appcommon.UpstreamRequestIdKey)
+		assert.Equal(t, "front", c.GetString(appcommon.RequestIdKey))
+		if enabled {
+			assert.Regexp(t, "^[a-f0-9]{32}$", id)
+			assert.NotEqual(t, prev, id)
+			assert.Equal(t, id, resp.Header.Get("Seen-Trace"))
+			assert.Empty(t, resp.Header.Get("Seen-Client"))
+			assert.Empty(t, resp.Header.Get("Seen-One"))
+			assert.Empty(t, resp.Header.Get(appcommon.RequestIdKey))
+			prev = id
+		} else {
+			assert.Equal(t, "upstream", id)
+			assert.Equal(t, "untrusted", resp.Header.Get("Seen-Trace"))
+		}
 	}
 }

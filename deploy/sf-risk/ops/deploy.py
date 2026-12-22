@@ -95,7 +95,7 @@ def settings():
     for k in ('project','service','app_network','sub_network','sub_host','pg_host','pg_database','operator'):
         require(re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*', c[k]), 'Invalid '+k)
     require(re.fullmatch('[a-z0-9][a-z0-9_-]*',c['project']) and c['service'] not in EXTRAS,'Invalid Compose project or service')
-    require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9:._/@-]+',c['nginx_image']),'Invalid nginx image')
+    require(type(c.get('guard_enabled', False)) is bool, 'guard_enabled must be boolean')
     require(Path(c['compose']).is_absolute() and Path(c['compose']).is_file(),'Missing original Compose file')
     route_environment(c)
     require(all(type(c[k]) is int and 0<c[k]<65536 for k in ('pg_port','sub_port')),'Invalid port')
@@ -170,17 +170,21 @@ def images(version):
     return data
 
 
+def uses_guard(data):
+    return bool(data and data.get('guard_enabled', 'proxy_id' in data))
+
+
 def changed_services(service, before, after):
-    if not before or not after:
-        return [service, 'sf-trace', 'risk', 'guard']
-    result = []
-    if before['app_id'] != after['app_id']:
-        result.append(service)
-    if before['proxy_id'] != after['proxy_id'] or before['trace_config'] != after['trace_config']:
-        result.append('sf-trace')
-    if before['risk_id'] != after['risk_id'] or before.get('route_env') != after.get('route_env'):
-        result.extend(['risk', 'guard'])
-    return result
+    changes = []
+    if not before or not after or before['app_id'] != after['app_id']:
+        changes.append(service)
+    if (not before or not after or before['risk_id'] != after['risk_id']
+            or before.get('route_env') != after.get('route_env')
+            or uses_guard(before) != uses_guard(after)):
+        changes.append('risk')
+        if uses_guard(before) or uses_guard(after):
+            changes.append('guard')
+    return changes
 
 
 def overlay(c, release, app, risk):
@@ -188,8 +192,6 @@ def overlay(c, release, app, risk):
     def secret(k):
         return '${SF_DEPLOY_'+k+'}'
     peer = c['sub_host']+':'+str(c['sub_port'])
-    cfg = (OPS/'nginx-trace.conf').read_text().replace('__SUB_ENDPOINT__',peer)
-    (release/'trace.conf').write_text(cfg)
     networks={'sfapp':{'external': True, 'name':c['app_network']}}
     sub='sfapp'
     if c['app_network']!=c['sub_network']:
@@ -203,7 +205,8 @@ def overlay(c, release, app, risk):
     env.update(SF_NEWAPI_URL='http://'+c['service']+':3000', SF_SUB_URL='http://'+peer,
                SF_OPERATOR=c['operator'], SF_PG_HOST=c['pg_host'],SF_PG_DATABASE=c['pg_database'],
                SF_PG_PORT=str(c['pg_port']), **route_environment(c),
-               TARGETS=c['targets'],AUTO_DISABLE='false')
+               TARGETS=c['targets'],AUTO_DISABLE='false',
+               SF_GUARD_ENABLED=str(c.get('guard_enabled',False)).lower())
     services={
         c['service']:{'image':app,'environment':{'SF_RISK_SECRET':secret('SF_RISK_SECRET'),'ERROR_LOG_ENABLED':'true'},
                       'labels':{'com.centurylinklabs.watchtower.enable':'false'}},
@@ -211,10 +214,9 @@ def overlay(c, release, app, risk):
                  'healthcheck':{**health,'test':['CMD','node','-e',"fetch('http://127.0.0.1:8090/health').then(r=>process.exit(r.ok?0:1))"]}},
         'risk':{**defaults,'environment':env,'networks':both,'volumes':['sfpolicy:/policy','sfstate:/state'],
                 'healthcheck':{**health,'test':['CMD','node','ops/check.mjs','heartbeat']}},
-        'sf-trace':{'image':c['nginx_image'],'networks':both,'restart':'unless-stopped',
-                    'volumes':[str(release/'trace.conf')+':/etc/nginx/conf.d/default.conf:ro'],
-                    'healthcheck':{**health,'test':['CMD','nginx','-t']}}
     }
+    if not c.get('guard_enabled', False):
+        del services['guard']
     return {'services':services,'networks':networks,'volumes':{'sfpolicy':{},'sfstate':{}}}
 
 
@@ -267,7 +269,10 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             self.compose(v,'exec','-T','risk','node','ops/check.mjs',step,*args,capture=True,
                          stderr=sp.DEVNULL,timeout=16)
         start=int(time.time())
-        for step in ('heartbeat','db','app','guard','trace','admin'):
+        steps=['heartbeat','db','app','admin']
+        if uses_guard(images(v)):
+            steps.append('guard')
+        for step in steps:
             for attempt in range(16):
                 try:
                     check(step,*([str(start)] if step=='heartbeat' else []))
@@ -329,6 +334,10 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             return
         require(current['app_id'] == old_image, 'Running app differs from the recorded release')
         for service, field in (('guard', 'risk_id'), ('risk', 'risk_id'), ('sf-trace', 'proxy_id')):
+            if service == 'guard' and not uses_guard(current):
+                continue
+            if field not in current:
+                continue
             cid = self.compose(active, 'ps', '-q', service, capture=True)
             require(re.fullmatch('[a-f0-9]{12,64}', cid), 'Expected one running ' + service)
             require(docker('inspect', '-f', '{{.Image}}', cid, capture=True) == current[field],
@@ -338,9 +347,12 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         active = self.state['active']
         current = images(active)
         self.verify_active(active, current, old_image)
+        if current and not current.get('native_trace'):
+            require(not risk_only, 'First native trace deployment requires a joint update')
+            require(self.c.get('direct_channels_ready') is True, 'Point legacy channels directly to Sub2API and confirm direct_channels_ready')
         if rollback_risk:
             previous = images(self.state.get('risk_previous'))
-            require(current and previous, 'No earlier compatible risk release')
+            require(current and previous and previous.get('native_trace'), 'No earlier compatible risk release')
             require(previous['ref'] == current['ref'] == CHANNELS[self.c['release_channel']],
                     'Cannot mix release channels')
             # This local combination was not published as a candidate. Preserve both sources.
@@ -358,14 +370,11 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         version = data['sha'][:12] + '-' + secrets.token_hex(4)
         prefix = self.c['project'] + '-sf'
         release = STORE/version
-        if risk_only:
-            require(current, 'Need a v2 baseline')
-            data.update(proxy_id=current['proxy_id'], trace_config=current['trace_config'])
-        else:
-            data['proxy_id'] = docker('image', 'inspect', '--format', '{{.Id}}',
-                                      self.c['nginx_image'], capture=True)
-            peer = self.c['sub_host'] + ':' + str(self.c['sub_port'])
-            data['trace_config'] = (OPS/'nginx-trace.conf').read_text().replace('__SUB_ENDPOINT__', peer)
+        for key in ('app','risk'):
+            _, labels = inspect_image(data[key+'_id'])
+            require(labels.get('io.speedfaster.native-trace') == '1', 'Native trace image required: '+key)
+        data['native_trace'] = True
+        data['guard_enabled'] = uses_guard(previous) if rollback_risk else self.c.get('guard_enabled',False)
         # Persist only routing IDs. Reusing an image must still apply routing changes.
         old = load(STORE/active/'overlay.json') if current else None
         if rollback_risk:
@@ -380,27 +389,25 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             return None
         print('Staging', version, 'services:', ', '.join(changes), flush=True)
         release.mkdir()
+        manifest = overlay({**self.c,'guard_enabled':data['guard_enabled']},release,'','')
         if risk_only:
-            # Preserve the running app, proxy and network configuration byte for byte.
-            manifest = old
+            # An isolated update must not replace application or network settings.
+            manifest['networks'] = old['networks']
+            manifest['services']['risk'] = old['services']['risk']
             env = manifest['services']['risk']['environment']
             for k in ROUTE_FIELDS:
                 env.pop(k, None)
             env.update(data['route_env'])
-        else:
-            manifest = overlay(self.c, release, '', '')
+            env['SF_GUARD_ENABLED'] = str(data['guard_enabled']).lower()
         services = manifest['services']
-        for name, key, suffix in [(self.service, 'app_id', 'newapi'), ('risk', 'risk_id', 'risk'),
-                                  ('sf-trace', 'proxy_id', 'trace')]:
+        for name, key, suffix in [(self.service, 'app_id', 'newapi'), ('risk', 'risk_id', 'risk')]:
             if name not in changes:
                 services[name] = old['services'][name]
                 continue
             local = prefix + '-' + suffix + ':' + version
             docker('image', 'tag', data[key], local)
             services[name]['image'] = local
-        if 'risk' not in changes:
-            services['guard'] = old['services']['guard']
-        else:
+        if 'guard' in services:
             services['guard']['image'] = services['risk']['image']
         save(release/'images.json', data)
         save(release/'overlay.json', manifest)
@@ -425,8 +432,19 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         return version
 
     def activate(self,v,changes):
-        self.compose(v,'up','-d','--no-build','--no-deps','--pull','never',*changes,timeout=300)
+        target = load(STORE/v/'overlay.json')['services']
+        selected = [name for name in changes if name in target and name != 'sf-trace']
+        require(selected, 'No applicable services')
+        self.compose(v,'up','-d','--no-build','--no-deps','--pull','never',*selected,timeout=300)
         self.health(v)
+        # Remove only explicitly retired services of this project, never unrelated orphans.
+        pending = load(self.pending)
+        other = pending['active'] if pending['candidate']==v else pending['candidate']
+        if other:
+            prior = load(STORE/other/'overlay.json')['services']
+            retired = [k for k in ('guard','sf-trace') if k in prior and k not in target]
+            if retired:
+                self.compose(other,'rm','-s','-f',*retired,timeout=90)
 
     def recover(self):
         old=load(self.pending)
@@ -438,7 +456,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         else:
             # Only reverse the new services. Never tear down the whole stack or delete volumes.
             v=old['candidate']
-            self.compose(v,'stop',*EXTRAS)
+            self.compose(v,'stop',*(k for k in ('guard','risk') if k in load(STORE/v/'overlay.json')['services']))
             docker(*self.prefix,'-f',STORE/v/'original.json','up','-d','--no-build','--no-deps','--pull','never',self.service,env=self.env)
             for attempt in range(36):
                 try:
@@ -459,9 +477,11 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             return
         old = self.state['active']
         before, after = images(old), images(v)
+        if after:
+            require(after.get('native_trace'), 'Cannot select a legacy proxy release')
         changes = changed_services(self.service, before, after)
         require(changes, 'No service changes to activate')
-        require(not risk_only or changes == ['risk', 'guard'], 'Unexpected non-risk changes')
+        require(not risk_only or changes in (['risk'], ['risk', 'guard']), 'Unexpected non-risk changes')
         if self.service in changes:
             self.mysql_backup()
         if old:
@@ -472,7 +492,9 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         save(self.pending, {**self.state, 'candidate': v, 'services': changes})
         try:
             self.activate(v, changes)
-            save(self.current, dict(identity=self.identity, active=v, previous=old, risk_previous=previous_risk))
+            previous = old if before and before.get('native_trace') else None
+            save(self.current, dict(identity=self.identity, active=v, previous=previous,
+                                    risk_previous=previous_risk if previous else None))
             self.pending.unlink()
         except (Exception, KeyboardInterrupt):
             print('Activation failed; restoring previous release', file=sys.stderr)
@@ -487,7 +509,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             require(cmd=='rollback','Interrupted release. Use rollback before another operation.')
             if risk_only:
                 pending = load(self.pending)
-                require(pending.get('active') and pending.get('services') == ['risk', 'guard'],
+                require(pending.get('active') and pending.get('services') in (['risk'], ['risk', 'guard']),
                         'Interrupted joint update. Use rollback without a component.')
             return self.recover()
         active=self.state['active']
@@ -501,7 +523,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             return self.health(active)
         img=self.preflight()
         if cmd=='plan':
-            docker('image','inspect','--format','{{.Id}}',self.c['nginx_image'],capture=True)
+            print('Native trace, Guard:', 'enabled' if self.c.get('guard_enabled') else 'off')
             if images(active):
                 data=images(active)
                 print('Running:', data['app']['revision'], 'risk:', data['risk']['revision'],

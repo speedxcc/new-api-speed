@@ -32,9 +32,6 @@ async function check(){
   }else if(step==='guard'){
     const res=await fetchLocal('http://guard:8090/health')
     if(!res.ok||Number(await res.text())!==readPolicy().version)throw Error()
-  }else if(step==='trace'){
-    const res=await fetchLocal('http://sf-trace:8080/health')
-    if(!res.ok||!/^[a-f0-9]{32}$/.test(res.headers.get('x-oneapi-request-id')??''))throw Error()
   }else if(step==='admin'){
     const res=await fetchLocal('http://127.0.0.1:8091/health',{'X-Risk-Secret':env.SF_RISK_SECRET})
     if(!res.ok)throw Error()

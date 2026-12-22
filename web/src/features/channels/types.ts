@@ -124,6 +124,7 @@ export interface ChannelSettings {
   system_prompt_override?: boolean
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
+  sub2api_trace_enabled?: boolean
   tls_insecure_skip_verify?: boolean
   /** Sub2API 管理密钥（x-api-key）；配置后渠道按账号池展示套餐用量 */
   sub2api_admin_key?: string

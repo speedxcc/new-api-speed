@@ -77,7 +77,7 @@ export function RiskCenter({
     r &&
     !query.isError &&
     Math.abs(r.now - r.heartbeat) < 60 &&
-    r.guardVersion === r.policy.version
+    (r.guardEnabled === false || r.guardVersion === r.policy.version)
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
@@ -135,7 +135,9 @@ function Panel({
 }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const [tab, setTab] = useState(management ? 'suspensions' : 'events')
+  const [selectedTab, setTab] = useState(management ? 'suspensions' : 'events')
+  const guard = r.guardEnabled !== false
+  const tab = selectedTab === 'rules' && !guard ? 'keywords' : selectedTab
   const [edit, setEdit] = useState<Policy | null>(null)
   const [op, setOp] = useState<Decision | 'config' | null>(null)
   const verify = useSecureVerification()
@@ -284,8 +286,10 @@ function Panel({
           {t('Channels')} {r.channels.join(' / ')}
         </span>
         <span className='text-muted-foreground ms-auto text-xs'>
-          {t('Policy version')} {r.policy.version} · Guard{' '}
-          {r.guardVersion || '—'}
+          {t('Policy version')} {r.policy.version} ·{' '}
+          {guard
+            ? `Guard ${r.guardVersion || '—'}`
+            : t('Native mode · Guard off')}
         </span>
       </div>
       <Tabs
@@ -300,7 +304,11 @@ function Panel({
             ) : (
               <>
                 <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
-                <TabsTrigger value='rules'>{t('Detection rules')}</TabsTrigger>
+                {guard && (
+                  <TabsTrigger value='rules'>
+                    {t('Detection rules')}
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value='keywords'>
                   {t('Sub2API keywords')}
                 </TabsTrigger>
@@ -342,18 +350,20 @@ function Panel({
         <TabsContent value='events'>
           <Events report={r} busy={busy} decide={decide} />
         </TabsContent>
-        {(['rules', 'policy'] as const).map((mode) => (
-          <TabsContent value={mode} key={mode}>
-            <Editor
-              mode={mode}
-              policy={policy}
-              set={setEdit}
-              report={r}
-              busy={busy}
-              decide={decide}
-            />
-          </TabsContent>
-        ))}
+        {(['rules', 'policy'] as const).map((mode) =>
+          mode === 'rules' && !guard ? null : (
+            <TabsContent value={mode} key={mode}>
+              <Editor
+                mode={mode}
+                policy={policy}
+                set={setEdit}
+                report={r}
+                busy={busy}
+                decide={decide}
+              />
+            </TabsContent>
+          )
+        )}
         <TabsContent value='keywords' keepMounted>
           <NativeKeywords active={tab === 'keywords'} />
         </TabsContent>

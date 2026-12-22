@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Sub2API request tracing": "Sub2API 请求追踪",
+    "Generate a trusted ID for each HTTP attempt to match Sub2API audit events. Enable only for direct Sub2API channels.": "为每次 HTTP 转发生成可信编号，关联 Sub2API 审计事件。仅在直连 Sub2API 的渠道开启。",
+    "Native mode \u00b7 Guard off": "原生风控模式 · Guard 已关闭",
     "360": "360",
     "1000": "1000",
     "10000": "10000",
