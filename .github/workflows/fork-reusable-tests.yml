@@ -7,9 +7,17 @@ name: Fork Reusable Tests
 
 on:
   workflow_call:
+    inputs:
+      frontend:
+        type: boolean
+        default: true
+      backend:
+        type: boolean
+        default: true
 
 jobs:
   backend:
+    if: inputs.backend
     name: Backend vet, build, and test
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -76,6 +84,7 @@ jobs:
           fi
 
   frontend:
+    if: inputs.frontend
     name: Frontend typecheck and test
     runs-on: ubuntu-latest
     timeout-minutes: 20
