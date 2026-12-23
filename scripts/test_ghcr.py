@@ -40,7 +40,10 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual([x.args[2:] for x in tag.call_args_list],
                                  [('rc-123-1', 'sha-' + self.sha), ('sha-' + self.sha,), aliases])
                 self.assertEqual(tag.call_args.args[:2], (release.APP, self.data['index']))
-                self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), {**self.data, 'ref': ref})
+                expected = {**self.data, 'ref': ref}
+                if ref == 'refs/heads/develop':
+                    expected['e2e'] = 'n100-native-v1'
+                self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), expected)
 
     def test_plan_across_unreleased_commits_and_deleted_files(self):
         import subprocess

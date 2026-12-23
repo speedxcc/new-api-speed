@@ -197,11 +197,17 @@ def summary(data, title):
         for image, key in [(APP, 'app'), (RISK, 'risk')]:
             print('-', image + '@' + data[key]['digest'], 'from', data[key]['revision'], file=out)
         print('- Tools speedfaster-ops-' + data['candidate'], file=out)
+        if data.get('e2e') == 'n100-native-v1':
+            print('- N100 will report six checks to the SpeedFaster / N100 E2E commit status after deployment.', file=out)
 
 
 def candidate(ref, sha):
     rc = 'rc-' + ENV['GITHUB_RUN_ID'] + '-' + ENV['GITHUB_RUN_ATTEMPT']
     data = dict(schema=2, repository=REPO, ref=ref, sha=sha, candidate=rc, contract=CONTRACT)
+    # Opt in only development candidates. The host accepts one fixed local suite.
+    # The manifest never supplies a command, URL, credential or PR target.
+    if ref == DEV:
+        data['e2e'] = 'n100-native-v1'
     for key in ('app', 'risk'):
         digest = ENV[key.upper() + '_DIGEST']
         data[key] = (dict(revision=sha, digest=digest) if digest
