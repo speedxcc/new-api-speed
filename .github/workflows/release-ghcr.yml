@@ -3,7 +3,6 @@ name: Build GHCR candidate
 on:
   push:
     branches: [main, develop]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,9 +14,11 @@ concurrency:
 
 jobs:
   plan:
-    if: github.repository == 'speedxcc/new-api-speed' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    if: github.repository == 'speedxcc/new-api-speed' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     outputs:
+      frontend: ${{ steps.plan.outputs.frontend }}
+      backend: ${{ steps.plan.outputs.backend }}
       app: ${{ steps.plan.outputs.app }}
       risk: ${{ steps.plan.outputs.risk }}
       app_base: ${{ steps.plan.outputs.app_base }}
@@ -35,17 +36,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B scripts/ghcr-release.py plan
+      - name: Offline checks
+        run: |
+          python3 -B scripts/test_ghcr.py
+          python3 -B deploy/sf-risk/ops/test_deploy.py
+          bash -n scripts/deploy-risk.sh
+          bash -n deploy/sf-risk/ops/server.sh
 
   tests:
     needs: plan
-    if: needs.plan.outputs.app == 'true'
+    if: needs.plan.outputs.frontend == 'true' || needs.plan.outputs.backend == 'true'
     uses: ./.github/workflows/fork-reusable-tests.yml
+    with:
+      frontend: ${{ needs.plan.outputs.frontend == 'true' }}
+      backend: ${{ needs.plan.outputs.backend == 'true' }}
 
   build-and-push:
-    needs: [plan, tests]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' &&
-      (needs.tests.result == 'success' || (needs.plan.outputs.app == 'false' && needs.tests.result == 'skipped'))
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    outputs:
+      app: ${{ steps.app.outputs.digest }}
+      risk: ${{ steps.risk.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -58,11 +69,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - name: Check deployment tools and package the server entry
+      - name: Package deployment tools
         run: |
-          python3 -B scripts/test_ghcr.py
-          python3 -B deploy/sf-risk/ops/test_deploy.py
-          for f in scripts/deploy-risk.sh deploy/sf-risk/ops/server.sh; do bash -n "$f"; done
           git archive --format=tar.gz -o "$RUNNER_TEMP/speedfaster-ops.tar.gz" HEAD \
             scripts/deploy-risk.sh deploy/sf-risk/events.sql deploy/sf-risk/ops
       - uses: actions/upload-artifact@v4
@@ -115,13 +123,36 @@ jobs:
           cache-from: type=gha,scope=new-api-speed
           cache-to: type=gha,scope=new-api-speed,mode=max
 
+
+  finalize-dev:
+    needs: [plan, tests, build-and-push]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' &&
+      needs.build-and-push.result == 'success' &&
+      (needs.tests.result == 'success' || (needs.tests.result == 'skipped' &&
+       needs.plan.outputs.frontend != 'true' && needs.plan.outputs.backend != 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RC: rc-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Verify the published pair and record immutable references
         env:
           BEFORE: ${{ github.event.before }}
           APP_BASE: ${{ needs.plan.outputs.app_base }}
           RISK_BASE: ${{ needs.plan.outputs.risk_base }}
-          APP_DIGEST: ${{ steps.app.outputs.digest }}
-          RISK_DIGEST: ${{ steps.risk.outputs.digest }}
+          APP_DIGEST: ${{ needs.build-and-push.outputs.app }}
+          RISK_DIGEST: ${{ needs.build-and-push.outputs.risk }}
         run: |
           python3 scripts/ghcr-release.py candidate
       - uses: actions/upload-artifact@v4
@@ -132,47 +163,16 @@ jobs:
       - name: Advance the channel after saving the candidate
         run: python3 scripts/ghcr-release.py publish
 
-  staging-e2e:
-    needs: build-and-push
+  promote-main:
     if: >-
-      !cancelled() && needs.build-and-push.result == 'success' &&
       github.repository == 'speedxcc/new-api-speed' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' && github.actor == 'speedxcc' &&
-      github.triggering_actor == 'speedxcc' && github.run_attempt == '1'
-    runs-on: ubuntu-latest
-    timeout-minutes: 36
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-      pull-requests: read
-      statuses: write
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Verify owner merge and wait for exact staging E2E
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: python3 -B scripts/ghcr-release.py request
-
-  auto-promote:
-    needs: staging-e2e
-    if: "!cancelled() && needs.staging-e2e.result == 'success' && github.ref == 'refs/heads/main'"
+      github.ref == 'refs/heads/main' && github.actor == 'speedxcc' && github.triggering_actor == 'speedxcc'
     environment: production
     concurrency:
       group: speedfaster-ghcr-production
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     permissions:
       contents: read
       actions: read
@@ -190,8 +190,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Promote verified staging index without rebuilding
+      - name: Verify owner merge and promote N100-tested component digests
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
-        run: python3 -B scripts/ghcr-release.py automatic
+        run: python3 -B scripts/ghcr-release.py promote-pair
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifest-rc-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error

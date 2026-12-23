@@ -21,7 +21,7 @@ class ReleaseTests(unittest.TestCase):
                          risk=dict(revision=self.sha, digest='sha256:' + '3' * 64))
         self.env = dict(GITHUB_REPOSITORY=release.REPO, GITHUB_REF=release.MAIN, GITHUB_SHA=self.sha,
                         GITHUB_ACTOR='speedxcc', GITHUB_TRIGGERING_ACTOR='speedxcc',
-                        GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
+                        GITHUB_EVENT_NAME='push', BEFORE='7'*40, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
                         RUN_ID='123', ATTEMPT='1', CONFIRMATION='APPROVE ' + self.sha,
                         APP_DIGEST=self.data['app']['digest'], RISK_DIGEST=self.data['risk']['digest'])
         context = patch.dict(os.environ, self.env)
@@ -29,8 +29,7 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(context.stop)
 
     def test_build_never_updates_production(self):
-        for ref, aliases in [('refs/heads/develop', ('dev', 'risk-dev')),
-                             ('refs/heads/main', ('staging', 'risk-staging'))]:
+        for ref, aliases in [(release.DEV, ('dev', 'risk-dev'))]:
             with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GITHUB_REF=ref, RUNNER_TEMP=d), \
                     patch.object(release, 'verify_images'), patch.object(release, 'read', return_value=self.sha), \
                     patch.object(release, 'tag') as tag, patch.object(release, 'summary'), \
@@ -40,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual([x.args[2:] for x in tag.call_args_list],
                                  [('rc-123-1', 'sha-' + self.sha), ('sha-' + self.sha,), aliases])
                 self.assertEqual(tag.call_args.args[:2], (release.APP, self.data['index']))
-                expected = {**self.data, 'ref': ref}
+                expected = {**self.data, 'ref': ref, 'tools': release.tools_hash(), 'parent': '7'*40, 'promotion':'reuse-v1'}
                 if ref == 'refs/heads/develop':
                     expected['e2e'] = 'n100-native-v1'
                 self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), expected)
@@ -96,7 +95,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_reuse_preserves_original_revision(self):
         old = {**self.data['app'], 'revision': 'b' * 40}
-        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, RUNNER_TEMP=d, APP_DIGEST='',
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GITHUB_REF=release.DEV, RUNNER_TEMP=d, APP_DIGEST='',
                                                             APP_BASE=release.json.dumps(old)), \
                 patch.object(release, 'verify_images') as verify, patch.object(release, 'smoke'), patch.object(release, 'create_index',
                     side_effect=lambda data: data.update(index=self.data['index'])), \
@@ -104,45 +103,6 @@ class ReleaseTests(unittest.TestCase):
             release.main('candidate')
             self.assertEqual(verify.call_args.args[0]['app'], old)
             self.assertEqual(verify.call_args.args[0]['risk'], self.data['risk'])
-
-    def test_approval_fails_closed(self):
-        for key, value in [('GITHUB_ACTOR', 'other'), ('GITHUB_TRIGGERING_ACTOR', 'other'),
-                           ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_RUN_ATTEMPT', '2'),
-                           ('GITHUB_REF', release.DEV), ('CONFIRMATION', 'APPROVE'), ('RUN_ID', '../1')]:
-            with patch.dict(os.environ, {key: value}), patch.object(release, 'api') as api, self.assertRaises(SystemExit):
-                release.main('promote')
-            api.assert_not_called()
-
-    def test_only_current_successful_main_build(self):
-        repo = dict(full_name=release.REPO)
-        good = dict(repository=repo, head_repository=repo, path='.github/workflows/release-ghcr.yml',
-                    id=123, run_attempt=1, head_branch='main', head_sha=self.sha, event='push',
-                    status='completed', conclusion='success')
-        release.verify_run(good, '123', '1', self.sha)
-        for key, value in [('conclusion', 'failure'), ('head_branch', 'feature'), ('run_attempt', 2),
-                           ('path', 'other'), ('head_sha', '0' * 40), ('event', 'pull_request')]:
-            with self.assertRaises(SystemExit):
-                release.verify_run({**good, key: value}, '123', '1', self.sha)
-        for key, value in [('app', 'latest'), ('ref', release.DEV), ('candidate', 'rc-456-1')]:
-            with self.assertRaises(SystemExit):
-                release.verify_manifest({**self.data, key: value}, 'rc-123-1', release.MAIN, self.sha)
-
-    def test_promote_exact_digest_after_rechecking(self):
-        with patch.object(release, 'approved', return_value=self.data) as approve, \
-                patch.object(release, 'verify_images') as verify, patch.object(release, 'tag') as tag, \
-                patch.object(release, 'summary'), patch.object(release, 'check_index'):
-            release.main('promote')
-            self.assertEqual(approve.call_count, 2)
-            verify.assert_called_once_with(self.data)
-            self.assertEqual(tag.call_args_list, [
-                call(release.APP, self.data['index'], 'stable', 'risk-stable'),
-                call(release.APP, self.data['index'], 'latest')])
-            tag.reset_mock()
-            approve.side_effect = [self.data, {**self.data, 'risk': 'changed'}]
-            with self.assertRaises(SystemExit):
-                release.main('promote')
-            tag.assert_not_called()
-
 
     def test_owner_merge_requires_tested_tree_ci_and_development_status(self):
         head, base = '6' * 40, '7' * 40
@@ -155,7 +115,7 @@ class ReleaseTests(unittest.TestCase):
                   path='.github/workflows/ci.yml', pull_requests=[dict(number=2)], conclusion='success',
                   created_at='2026-12-23T10:00:00Z', updated_at='2026-12-23T10:59:00Z')
         run = dict(ci, id=32, run_attempt=1, event='push', path='.github/workflows/release-ghcr.yml')
-        dev = dict(context=release.DEV_CHECK, description='rc-32-1 · N100 6/6 通过', state='success',
+        dev = dict(context=release.DEV_CHECK, description='rc-32-1 · N100 6/6 通过 · ' + self.data['index'], state='success',
                    creator=dict(login='speedxcc'), target_url=release.run_url('rc-32-1'), updated_at=ci['updated_at'])
 
         def check(tree='same', changes='web/foo'):
@@ -163,11 +123,11 @@ class ReleaseTests(unittest.TestCase):
                                                           {'workflow_runs': [ci]}, [dev], run]), \
                     patch.object(release, 'read', side_effect=[base+' '+head, tree, 'same', changes]):
                 return release.review_merge(self.sha, base)
-        self.assertEqual(check(), 2)
+        self.assertEqual(check(), (2, head, 'rc-32-1', self.data['index']))
         with patch.dict(ci, pull_requests=[]):
-            self.assertEqual(check(), 2)
+            self.assertEqual(check(), (2, head, 'rc-32-1', self.data['index']))
             with patch.dict(ci, display_title='CI PR #2 opened main@' + base):
-                self.assertEqual(check(), 2)
+                self.assertEqual(check(), (2, head, 'rc-32-1', self.data['index']))
             for title in ('some PR name', 'CI PR #42 opened main@' + base, 'CI PR #2 closed main@' + base,
                           'CI PR #2 synchronize main@' + head):
                 with patch.dict(ci, display_title=title), self.assertRaises(SystemExit):
@@ -184,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
                 release.verify_pr_ci([ci, closed, failed], pr, base)
         for obj, key, bad in [(pr['merged_by'], 'login', 'other'), (pr['head'], 'ref', 'other'),
                               (ci, 'conclusion', 'failure'), (ci, 'updated_at', '2026-12-24'),
-                              (ci, 'pull_requests', [dict(number=9)]), (dev, 'state', 'pending'), (run, 'run_attempt', 2)]:
+                              (ci, 'pull_requests', [dict(number=9)]), (dev, 'description', 'rc-32-1 · N100 6/6 通过'), (dev, 'state', 'pending'), (run, 'run_attempt', 2)]:
             with patch.dict(obj, {key: bad}), self.assertRaises(SystemExit):
                 check()
         with self.assertRaises(SystemExit):
@@ -192,40 +152,60 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check(changes='model/user.go')
 
-    def test_automatic_production_receipt_is_last(self):
-        data = dict(self.data, tools=release.tools_hash(), parent='7' * 40)
-        good = dict(release.proof(data), state='success', creator={'login': 'speedxcc'})
-        with patch.dict(os.environ, GITHUB_EVENT_NAME='push', BEFORE=data['parent']), \
-                patch.object(release, 'download', return_value=data), patch.object(release, 'check_index'), \
-                patch.object(release, 'review_merge', return_value=2), patch.object(release, 'summary'), \
-                patch.object(release, 'inspect_digest', return_value=data['index']), \
-                patch.object(release, 'current_status', return_value=good) as status, \
-                patch.object(release, 'verify_images'), patch.object(release, 'tag') as tag:
-            release.main('automatic')
-            self.assertEqual(tag.call_args_list, [
-                call(release.APP, data['index'], 'stable', 'risk-stable', 'latest'),
-                call(release.APP, data['index'], 'auto-approved')])
-            tag.reset_mock()
-            for change in [dict(state='failure'), dict(creator={'login': 'other'}), dict(description='stale'),
-                           dict(target_url='https://example.invalid'), dict(state='pending')]:
-                status.side_effect = [good, dict(good, **change)]
-                with self.assertRaises(SystemExit):
-                    release.main('automatic')
-                tag.assert_not_called()
-            status.side_effect = None
-            for env in [dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_ACTOR='other'), dict(GITHUB_REF=release.DEV),
-                        dict(BEFORE='3'*40), dict(GITHUB_EVENT_NAME='workflow_dispatch')]:
-                with patch.dict(os.environ, **env), self.assertRaises(SystemExit):
-                    release.main('automatic')
-                tag.assert_not_called()
+    def test_scope(self):
+        for path, scope in [('web/src/a.ts', {'frontend'}), ('service/user.go', {'backend'}),
+                            ('services/sf-risk/store.mjs', {'worker'}), ('README.md', set()),
+                            ('deploy/sf-risk/ops/test_deploy.py', {'tools'})]:
+            self.assertEqual(release.test_scope([path]), scope)
+        self.assertEqual(release.test_scope(['web/src/a.ts', 'router/a.go']), {'frontend', 'backend'})
+        for path in ('.github/workflows/ci.yml', 'contracts/legacy', 'services/sf-risk/gateway.mjs', 'Dockerfile'):
+            self.assertEqual(release.test_scope([path]), {'frontend','backend','worker','tools'})
 
-    def test_pending_must_match_request(self):
-        pending = dict(release.proof(self.data), state='pending', creator={'login': 'github-actions[bot]'})
-        self.assertLessEqual(len(pending['description']), 140)
-        with patch.object(release, 'current_status', return_value=pending):
-            self.assertEqual(release.stage_state(self.data), 'pending')
+    def test_promote_only_verified_development_digest_pair(self):
+        head = '8' * 40
+        source = dict(self.data, ref=release.DEV, sha=head, candidate='rc-456-1', promotion='reuse-v1',
+                      e2e='n100-native-v1', tools=release.tools_hash())
+        proof = (4, head, source['candidate'], source['index'])
+        with tempfile.TemporaryDirectory() as dest, patch.dict(os.environ, RUNNER_TEMP=dest), \
+                patch.object(release, 'review_merge', return_value=proof) as review, \
+                patch.object(release, 'download', return_value=source), patch.object(release, 'check_index'), \
+                patch.object(release, 'api', return_value={'object': {'sha': self.sha}}), \
+                patch.object(release, 'inspect_digest', side_effect=lambda ref: source['risk']['digest']
+                             if ref.startswith(release.RISK) else source['index']), \
+                patch.object(release, 'create_index', side_effect=lambda x: x.update(index='sha256:'+'f'*64)), \
+                patch.object(release, 'verify_images') as pull, patch.object(release, 'smoke') as smoke, \
+                patch.object(release, 'tag') as tag, patch.object(release, 'summary'):
+            release.main('promote-pair')
+            self.assertEqual(review.call_count, 2)
+            pull.assert_not_called()
+            smoke.assert_not_called()
+            saved = release.json.loads((Path(dest)/'candidate.json').read_text())
+            self.assertEqual(saved['source'], dict(pr=4, sha=head, candidate='rc-456-1', index=source['index']))
+            self.assertEqual(saved['sha'], self.sha)
+            self.assertEqual(saved['ref'], release.MAIN)
+            for key in ('app','risk'):
+                self.assertEqual(saved[key], source[key])
+            self.assertEqual(tag.call_args_list[-2:], [
+                call(release.APP, saved['index'], 'stable','risk-stable','latest'),
+                call(release.APP, saved['index'], 'auto-approved')])
+            tag.reset_mock()
+            for changes in [dict(GITHUB_ACTOR='other'),dict(GITHUB_TRIGGERING_ACTOR='other'),
+                            dict(GITHUB_EVENT_NAME='workflow_dispatch'),dict(GITHUB_REF=release.DEV)]:
+                with patch.dict(os.environ, **changes), self.assertRaises(SystemExit):
+                    release.main('promote-pair')
+            for changes in [dict(promotion='old'),dict(tools='other'),dict(index='sha256:'+'0'*64),
+                            dict(sha='0'*40),dict(ref=release.MAIN),dict(candidate='rc-456-2')]:
+                with patch.dict(source, **changes), self.assertRaises(SystemExit):
+                    release.main('promote-pair')
+            review.side_effect = [proof, (5, *proof[1:])]
             with self.assertRaises(SystemExit):
-                release.stage_state(dict(self.data, index='sha256:' + '0' * 64))
+                release.main('promote-pair')
+            tag.assert_not_called()
+
+    def test_main_cannot_build_or_manually_promote(self):
+        for action in ('candidate','publish','plan','promote','request'):
+            with self.assertRaises(SystemExit):
+                release.main(action)
 
 
 if __name__ == '__main__':
