@@ -117,6 +117,7 @@ jobs:
 
       - name: Verify the published pair and record immutable references
         env:
+          BEFORE: ${{ github.event.before }}
           APP_BASE: ${{ needs.plan.outputs.app_base }}
           RISK_BASE: ${{ needs.plan.outputs.risk_base }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
@@ -130,3 +131,67 @@ jobs:
           if-no-files-found: error
       - name: Advance the channel after saving the candidate
         run: python3 scripts/ghcr-release.py publish
+
+  staging-e2e:
+    needs: build-and-push
+    if: >-
+      !cancelled() && needs.build-and-push.result == 'success' &&
+      github.repository == 'speedxcc/new-api-speed' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && github.actor == 'speedxcc' &&
+      github.triggering_actor == 'speedxcc' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify owner merge and wait for exact staging E2E
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 -B scripts/ghcr-release.py request
+
+  auto-promote:
+    needs: staging-e2e
+    if: "!cancelled() && needs.staging-e2e.result == 'success' && github.ref == 'refs/heads/main'"
+    environment: production
+    concurrency:
+      group: speedfaster-ghcr-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote verified staging index without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 -B scripts/ghcr-release.py automatic
