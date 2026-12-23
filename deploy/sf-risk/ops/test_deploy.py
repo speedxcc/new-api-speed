@@ -32,10 +32,16 @@ class DeploymentTests(unittest.TestCase):
                                'annotations': {'io.speedfaster.release': json.dumps(d)}})
         with patch.object(deploy, 'docker', return_value=index(data)) as docker:
             self.assertEqual(deploy.channel_manifest(self.c, data['sha']), data)
-            self.assertTrue(docker.call_args.args[-1].endswith(':risk-stable'))
+            self.assertTrue(docker.call_args.args[-1].endswith(':stable'))
+            for tag in ('stable', 'risk-stable'):
+                cfg = {**self.c, 'release_channel': tag}
+                self.assertEqual(deploy.channel_manifest(cfg, data['sha']), data)
+                self.assertTrue(docker.call_args.args[-1].endswith(':'+tag))
+                with self.assertRaises(ValueError):
+                    deploy.channel_manifest(cfg, 'a' * 40)
             with self.assertRaises(ValueError):
                 deploy.channel_manifest(self.c, 'a' * 40)
-            for channel in ('risk-staging', 'risk-dev'):
+            for channel in ('staging', 'dev', 'risk-staging', 'risk-dev'):
                 docker.return_value = index({**data, 'ref': deploy.CHANNELS[channel]})
                 deploy.channel_manifest({**self.c, 'release_channel': channel}, data['sha'])
                 self.assertTrue(docker.call_args.args[-1].endswith(':sha-' + data['sha']))
@@ -45,13 +51,31 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deploy.channel_manifest(self.c)
 
+    def test_historical_feature_ref_is_only_for_installed_development(self):
+        old = dict(self.pair(),ref='refs/heads/feature/sub2api-risk-control',native_trace=True)
+        self.assertEqual(deploy.validate_installed(old, 'refs/heads/develop')['ref'], old['ref'])
+        with self.assertRaises(RuntimeError):
+            deploy.validate_installed(old, 'refs/heads/main')
+        for override in [dict(native_trace=False),dict(guard_enabled=True)]:
+            with self.assertRaises(RuntimeError):
+                deploy.validate_installed({**old, **override}, 'refs/heads/develop')
+        for ref in [old['ref'], 'refs/heads/develop', 'refs/heads/main']:
+            with self.assertRaises(ValueError):
+                deploy.validate(old, ref)
+        with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
+                patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}):
+            tool = deploy.Deploy({**self.c, 'release_channel':'dev'})
+            with patch.object(deploy, 'images', return_value=old), patch.object(tool, 'verify_active'):
+                with self.assertRaisesRegex(RuntimeError,'joint update'):
+                    tool.stage('image', risk_only=True)
+
     def test_shared_sha_requires_current_dev_rc(self):
         main = self.pair()
         dev = {**main, 'ref':deploy.CHANNELS['risk-dev'], 'candidate':'rc-2-1'}
         def index(data):
             return json.dumps({'mediaType':'application/vnd.oci.image.index.v1+json',
                                'annotations':{'io.speedfaster.release':json.dumps(data)}})
-        c = {**self.c, 'release_channel':'risk-dev'}
+        c = {**self.c, 'release_channel':'dev'}
         with patch.object(deploy, 'docker', side_effect=map(index, [main,dev,dev])) as fetch:
             self.assertEqual(deploy.channel_manifest(c,dev['sha']), dev)
             self.assertTrue(fetch.call_args.args[-1].endswith(':rc-2-1'))

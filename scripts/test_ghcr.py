@@ -29,14 +29,17 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(context.stop)
 
     def test_build_never_updates_production(self):
-        for ref, alias in [(release.DEV, 'risk-dev'), (release.MAIN, 'risk-staging')]:
+        for ref, aliases in [('refs/heads/develop', ('dev', 'risk-dev')),
+                             ('refs/heads/main', ('staging', 'risk-staging'))]:
             with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GITHUB_REF=ref, RUNNER_TEMP=d), \
                     patch.object(release, 'verify_images'), patch.object(release, 'read', return_value=self.sha), \
                     patch.object(release, 'tag') as tag, patch.object(release, 'summary'), \
                     patch.object(release, 'smoke'), patch.object(release, 'create_index', side_effect=lambda d: d.update(index=self.data['index'])):
                 release.main('candidate')
                 release.main('publish')
-                self.assertEqual([x.args[2] for x in tag.call_args_list], ['rc-123-1', 'sha-' + self.sha, alias])
+                self.assertEqual([x.args[2:] for x in tag.call_args_list],
+                                 [('rc-123-1', 'sha-' + self.sha), ('sha-' + self.sha,), aliases])
+                self.assertEqual(tag.call_args.args[:2], (release.APP, self.data['index']))
                 self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), {**self.data, 'ref': ref})
 
     def test_plan_across_unreleased_commits_and_deleted_files(self):
@@ -128,8 +131,9 @@ class ReleaseTests(unittest.TestCase):
             release.main('promote')
             self.assertEqual(approve.call_count, 2)
             verify.assert_called_once_with(self.data)
-            self.assertEqual(tag.call_args_list, [call(release.APP, self.data['index'], t)
-                                                  for t in ('risk-stable', 'latest')])
+            self.assertEqual(tag.call_args_list, [
+                call(release.APP, self.data['index'], 'stable', 'risk-stable'),
+                call(release.APP, self.data['index'], 'latest')])
             tag.reset_mock()
             approve.side_effect = [self.data, {**self.data, 'risk': 'changed'}]
             with self.assertRaises(SystemExit):

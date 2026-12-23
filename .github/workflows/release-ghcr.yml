@@ -2,7 +2,7 @@ name: Build GHCR candidate
 
 on:
   push:
-    branches: [main, feature/sub2api-risk-control]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.repository == 'speedxcc/new-api-speed' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/sub2api-risk-control')
+    if: github.repository == 'speedxcc/new-api-speed' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     runs-on: ubuntu-latest
     outputs:
       app: ${{ steps.plan.outputs.app }}

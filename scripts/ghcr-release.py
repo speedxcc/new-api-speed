@@ -12,6 +12,7 @@ import tempfile
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/sf-risk/ops'))
 from release_manifest import (ANNOTATION, CONTRACT, DEV, DIGEST, MAIN, REPO, SHA,
+                              DEV_TAGS, STAGING_TAGS, STABLE_TAGS,
                               decode_index, validate, verify_component)
 
 BASE = 'ghcr.io/speedxcc/'
@@ -219,7 +220,9 @@ def publish(ref, sha):
     data = json.loads((Path(ENV['RUNNER_TEMP']) / 'candidate.json').read_text())
     verify_manifest(data, 'rc-' + ENV['GITHUB_RUN_ID'] + '-' + ENV['GITHUB_RUN_ATTEMPT'], ref, sha)
     require(read('git', 'ls-remote', '--exit-code', 'origin', ref).split()[0] == sha, 'Branch moved')
-    tag(APP, data['index'], 'risk-staging' if ref == MAIN else 'risk-dev')
+    require(ref in (MAIN, DEV), 'Unexpected publish branch')
+    aliases = STAGING_TAGS if ref == MAIN else DEV_TAGS
+    tag(APP, data['index'], *aliases)
 
 
 def approved(ref, sha):
@@ -254,7 +257,7 @@ def main(command):
     check_index(data)
     require(approved(ref, sha) == data, 'Candidate changed')
     # The server reads one pointer. The companion stays pinned via the release index.
-    tag(APP, data['index'], 'risk-stable')
+    tag(APP, data['index'], *STABLE_TAGS)
     tag(APP, data['index'], 'latest')
     summary(data, 'Promoted by ' + ENV['GITHUB_ACTOR'])
 

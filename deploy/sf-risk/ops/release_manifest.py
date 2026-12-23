@@ -5,8 +5,13 @@ import re
 
 REPO = 'speedxcc/new-api-speed'
 MAIN = 'refs/heads/main'
-DEV = 'refs/heads/feature/sub2api-risk-control'
-CHANNELS = {'risk-dev': DEV, 'risk-staging': MAIN, 'risk-stable': MAIN}
+DEV = 'refs/heads/develop'
+OLD_DEV = 'refs/heads/feature/sub2api-risk-control'
+DEV_TAGS = ('dev', 'risk-dev')
+STAGING_TAGS = ('staging', 'risk-staging')
+STABLE_TAGS = ('stable', 'risk-stable')
+CHANNELS = {tag: DEV for tag in DEV_TAGS}
+CHANNELS.update({tag: MAIN for tag in STAGING_TAGS + STABLE_TAGS})
 CONTRACT = json.loads(Path(__file__).with_name('contract.json').read_text())
 ANNOTATION = 'io.speedfaster.release'
 DIGEST = r'sha256:[0-9a-f]{64}'

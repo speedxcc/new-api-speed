@@ -12,7 +12,8 @@ import sys
 import tarfile
 import time
 
-from release_manifest import CHANNELS, CONTRACT, DIGEST, SHA, decode_index, validate, verify_component
+from release_manifest import (CHANNELS, CONTRACT, DEV, DEV_TAGS, DIGEST, OLD_DEV, SHA,
+                              STABLE_TAGS, decode_index, validate, verify_component)
 
 OPS = Path(__file__).resolve().parent
 ROOT = OPS.parents[2]
@@ -128,15 +129,15 @@ def channel_manifest(c, revision=None):
     require(channel in CHANNELS, 'Unknown release channel')
     if revision is not None:
         require(re.fullmatch(SHA, revision), 'Specify a full 40-character Git SHA')
-    tag = 'sha-' + revision if revision and channel != 'risk-stable' else channel
+    tag = 'sha-' + revision if revision and channel not in STABLE_TAGS else channel
     raw = docker('buildx', 'imagetools', 'inspect', '--raw', base + '/new-api-speed:' + tag, capture=True)
     # A fast-forward of the same SHA to main shares sha-* with the development build.
     # Only the current dev RC may resolve this collision. Keep both sources pinned.
-    if channel == 'risk-dev' and revision:
+    if channel in DEV_TAGS and revision:
         try:
             return decode_index(raw, CHANNELS[channel], revision)
         except ValueError:
-            decode_index(raw, CHANNELS['risk-staging'], revision)
+            decode_index(raw, CHANNELS['staging'], revision)
             dev = channel_manifest(c)
             require(dev['sha'] == revision, 'No current dev candidate for the requested revision')
             by_rc = docker('buildx','imagetools','inspect','--raw',
@@ -169,12 +170,24 @@ def images(version):
     data = load(path)
     if data.get('schema') != 2:
         return None  # first transition from a legacy paired release
-    # Only an already installed, direct, scanner-free v2 pair can be a
-    # migration/rollback baseline. Registry manifests always require the new contract.
+    return validate_installed(data, DEV if data['ref'] == OLD_DEV else data['ref'])
+
+
+def validate_installed(data, ref):
+    # Only installed, direct pairs can cross the old development branch boundary.
+    # Keep their original metadata intact for joint rollback. No registry reads use this.
     legacy = data['contract'] == {'api':'v1','state':'1','ops':'2'}
-    require(not data.get('guard_enabled') and (not legacy or data.get('native_trace')),
+    old_branch = data['ref'] == OLD_DEV
+    require(not data.get('guard_enabled') and
+            (not (legacy or old_branch) or data.get('native_trace') is True),
             'Upgrade the previous release to direct native auditing first')
-    validate({**data,'contract':CONTRACT} if legacy else data, data['ref'])
+    checked = dict(data)
+    if old_branch:
+        require(ref == DEV, 'Historical development release outside development')
+        checked['ref'] = DEV
+    if legacy:
+        checked['contract'] = CONTRACT
+    validate(checked, ref)
     return data
 
 
@@ -345,6 +358,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.verify_active(active, current, old_image)
         if risk_only:
             require(current and current['contract']==CONTRACT,'Use a joint update to migrate the API contract')
+            require(current['ref']==CHANNELS[self.c['release_channel']], 'Use a joint update to migrate the branch')
         if current and not current.get('native_trace'):
             require(not risk_only, 'First native trace deployment requires a joint update')
             require(self.c.get('direct_channels_ready') is True, 'Point legacy channels directly to Sub2API and confirm direct_channels_ready')
