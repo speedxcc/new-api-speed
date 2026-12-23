@@ -136,8 +136,8 @@ export function Events({
             id: 'rule',
             header: t('Source'),
             cell: (e) => {
-              if (e.source === 'guard') return 'Guard'
-              return e.source === 'native' ? 'Sub2API' : t('Keyword')
+              if (e.source === 'keyword') return t('Keyword')
+              return e.source === 'native' ? 'Sub2API' : '—'
             },
           },
           {
@@ -189,6 +189,7 @@ export function Events({
               const locked = r.holds.some((h) => h.uid === e.uid)
               const allow =
                 e.status === 'strike' &&
+                ['native', 'keyword'].includes(e.source) &&
                 e.uid &&
                 r.policy.users.includes(e.uid) &&
                 e.time >= r.now - r.policy.hours * 3600
@@ -282,8 +283,6 @@ export function History({ report: r }: { report: Report }) {
     temporaryAt: t('Temporary threshold'),
     minutes: t('minutes'),
     hours: t('Window'),
-    groups: t('Guard rules'),
-    phrases: t('Custom phrases'),
   }
   return (
     <div className='space-y-4'>
@@ -303,7 +302,11 @@ export function History({ report: r }: { report: Report }) {
           {
             id: 'fields',
             header: t('Changes'),
-            cell: (x) => x.edited.map((k) => fields[k] ?? k).join(' · '),
+            cell: (x) =>
+              x.edited
+                .map((k) => fields[k])
+                .filter(Boolean)
+                .join(' · ') || '—',
           },
           {
             id: 'threshold',
@@ -327,30 +330,6 @@ export function History({ report: r }: { report: Report }) {
                 </div>
               )
             },
-          },
-        ]}
-      />
-      <h3 className='font-medium'>{t('Sub2API keywords')}</h3>
-      <StaticDataTable
-        data={r.keywordChanges ?? []}
-        getRowKey={(x) => x.id}
-        emptyContent={<EmptyState title={t('No changes yet')} />}
-        columns={[
-          {
-            id: 'time',
-            header: t('Time'),
-            cell: (x) => formatTimestamp(x.time),
-          },
-          { id: 'actor', header: t('Operator'), cell: (x) => `#${x.actor}` },
-          {
-            id: 'changes',
-            header: t('Changes'),
-            cell: (x) => `${x.previous} → ${x.total}`,
-          },
-          {
-            id: 'result',
-            header: t('Result'),
-            cell: (x) => (x.result === 'ok' ? t('Success') : t('Unconfirmed')),
           },
         ]}
       />

@@ -5,13 +5,6 @@ services:
     environment:
       SF_RISK_SECRET: ${SF_RISK_SECRET:?}
       ERROR_LOG_ENABLED: "true"
-  guard:
-    volumes: ["riskpolicy:/policy:ro"]
-    image: sf-risk:dev
-    command: ["node", "guard.mjs"]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
   risk:
     image: sf-risk:dev
     volumes: ["riskstate:/state", "riskpolicy:/policy"]
@@ -25,7 +18,6 @@ services:
       retries: 3
       start_period: 15s
     environment:
-      SF_LAB_SUB_PASSWORD: ${SUB_ADMIN:?}
       SF_RISK_SECRET: ${SF_RISK_SECRET:?}
       READER_PW: ${READER_PW:?}
       OPERATOR_PW: ${OPERATOR_PW:?}

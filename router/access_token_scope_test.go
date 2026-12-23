@@ -111,6 +111,8 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 			continue
 		}
 		key := route.Method + " " + route.Path
+		assert.NotEqual(t, "/api/risk-center/keywords", route.Path)
+		assert.NotEqual(t, "/api/risk-center/preview", route.Path)
 		registered[key] = true
 		if !exempt[key] {
 			panel[key] = true
@@ -151,9 +153,6 @@ func TestRiskRoutesRequireSession(t *testing.T) {
 		"GET /api/user/risk-warning",
 		"GET /api/risk-center/report",
 		"PUT /api/risk-center/config",
-		"GET /api/risk-center/keywords",
-		"PUT /api/risk-center/keywords",
-		"POST /api/risk-center/preview",
 		"POST /api/risk-center/action",
 	} {
 		rule, ok := middleware.AccessTokenRouteRule(key)

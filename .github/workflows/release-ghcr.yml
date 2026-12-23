@@ -77,7 +77,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish shared Guard and worker image
+      - name: Publish native audit worker image
         if: needs.plan.outputs.risk == 'true'
         id: risk
         uses: docker/build-push-action@v6
