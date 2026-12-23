@@ -281,6 +281,24 @@ def proof(data):
                 description=data['candidate'] + ' ' + data['index'])
 
 
+def verify_pr_ci(runs, pr, before):
+    # The merge lookup in review_merge binds the PR to the actual main commit.
+    # Preserve the CI event identity separately, since pull_requests is live data.
+    number = pr['number']
+    eligible = [r for r in runs if r['head_sha'] == pr['head']['sha'] and r['head_branch'] == 'develop'
+                and r['head_repository']['full_name'] == REPO and r['event'] == 'pull_request'
+                and r['path'] == '.github/workflows/ci.yml'
+                and pr['created_at'] <= r['created_at'] < pr['merged_at']]
+    require(eligible, 'Missing pre-merge PR CI')
+    run = max(eligible, key=lambda r: (r['created_at'], r['id']))
+    titles = {f'CI PR #{number} {action} main@{before}' for action in ('opened', 'synchronize')}
+    links = run.get('pull_requests') or []
+    require(run['display_title'] in titles and (not links or any(p['number'] == number for p in links)),
+            'PR CI must identify the exact PR and tested main base')
+    require(run['conclusion'] == 'success' and run['status'] == 'completed'
+            and run['updated_at'] <= pr['merged_at'], 'Successful pre-merge PR CI required')
+
+
 def review_merge(sha, before):
     require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid merge')
     require(api('git/ref/heads/main')['object']['sha'] == sha, 'main moved')
@@ -305,12 +323,7 @@ def review_merge(sha, before):
         require(not (p.startswith('model/') or 'migration' in p.lower()
                      or (p.endswith('.sql') and p != 'deploy/sf-risk/events.sql')), 'Review DB migration')
     runs = api('actions/workflows/ci.yml/runs?event=pull_request&head_sha=' + head + '&per_page=30')
-    checks = [r for r in runs['workflow_runs'] if r['head_sha'] == head and r['head_branch'] == 'develop'
-              and r['head_repository']['full_name'] == REPO and r['event'] == 'pull_request'
-              and r['path'] == '.github/workflows/ci.yml' and r['created_at'] < pr['merged_at']
-              and any(p['number'] == pr['number'] for p in r['pull_requests'])]
-    require(checks and checks[0]['conclusion'] == 'success' and checks[0]['updated_at'] <= pr['merged_at'],
-            'Successful pre-merge PR CI required')
+    verify_pr_ci(runs['workflow_runs'], pr, before)
     dev = current_status(head, DEV_CHECK)
     match = re.fullmatch(r'(rc-[1-9][0-9]*-[1-9][0-9]*) · N100 6/6 通过', dev.get('description') or '')
     require(match and dev['state'] == 'success' and dev['creator']['login'] == OWNER

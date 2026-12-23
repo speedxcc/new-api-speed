@@ -149,8 +149,9 @@ class ReleaseTests(unittest.TestCase):
         repo = dict(full_name=release.REPO)
         pr = dict(merged=True, merged_by=dict(login='speedxcc'), merge_commit_sha=self.sha,
                   head=dict(sha=head, ref='develop', repo=repo), base=dict(ref='main', repo=repo),
-                  merged_at='2026-12-23T11:00:00Z', number=2)
-        ci = dict(head_sha=head, head_branch='develop', head_repository=repo, event='pull_request',
+                  created_at='2026-12-23T09:00:00Z', merged_at='2026-12-23T11:00:00Z', number=2)
+        ci = dict(id=31, status='completed', display_title='CI PR #2 synchronize main@' + base,
+                  head_sha=head, head_branch='develop', head_repository=repo, event='pull_request',
                   path='.github/workflows/ci.yml', pull_requests=[dict(number=2)], conclusion='success',
                   created_at='2026-12-23T10:00:00Z', updated_at='2026-12-23T10:59:00Z')
         run = dict(ci, id=32, run_attempt=1, event='push', path='.github/workflows/release-ghcr.yml')
@@ -163,9 +164,27 @@ class ReleaseTests(unittest.TestCase):
                     patch.object(release, 'read', side_effect=[base+' '+head, tree, 'same', changes]):
                 return release.review_merge(self.sha, base)
         self.assertEqual(check(), 2)
+        with patch.dict(ci, pull_requests=[]):
+            self.assertEqual(check(), 2)
+            with patch.dict(ci, display_title='CI PR #2 opened main@' + base):
+                self.assertEqual(check(), 2)
+            for title in ('some PR name', 'CI PR #42 opened main@' + base, 'CI PR #2 closed main@' + base,
+                          'CI PR #2 synchronize main@' + head):
+                with patch.dict(ci, display_title=title), self.assertRaises(SystemExit):
+                    check()
+            for key, value in [('head_sha', base), ('head_branch', 'main'), ('status', 'in_progress'),
+                               ('created_at', '2026-12-23T07:00:00Z'), ('created_at', pr['merged_at'])]:
+                with patch.dict(ci, {key: value}), self.assertRaises(SystemExit):
+                    check()
+            # The later closed run must not mask or replace the pre-merge result.
+            closed = dict(ci, id=33, created_at=pr['merged_at'], conclusion='success')
+            release.verify_pr_ci([closed, ci], pr, base)
+            failed = dict(ci, id=32, conclusion='failure')
+            with self.assertRaises(SystemExit):
+                release.verify_pr_ci([ci, closed, failed], pr, base)
         for obj, key, bad in [(pr['merged_by'], 'login', 'other'), (pr['head'], 'ref', 'other'),
                               (ci, 'conclusion', 'failure'), (ci, 'updated_at', '2026-12-24'),
-                              (ci, 'pull_requests', []), (dev, 'state', 'pending'), (run, 'run_attempt', 2)]:
+                              (ci, 'pull_requests', [dict(number=9)]), (dev, 'state', 'pending'), (run, 'run_attempt', 2)]:
             with patch.dict(obj, {key: bad}), self.assertRaises(SystemExit):
                 check()
         with self.assertRaises(SystemExit):
