@@ -139,6 +139,16 @@ class DeploymentTests(unittest.TestCase):
         self.c['sub_network'] = self.c['app_network']
         self.assertEqual(len(deploy.overlay(self.c, self.path, 'app:v', 'risk:v')['networks']), 1)
 
+    def test_live_legacy_overlay_blocks_update_even_when_not_in_base_compose(self):
+        with patch.object(deploy, 'STORE', self.path), patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), \
+                patch.object(deploy, 'docker', side_effect=['unix:///test', 'mysql\nnew-api\nrisk\nguard']) as docker:
+            tool = deploy.Deploy(self.c)
+            with patch.object(tool, 'compose', return_value='new-api\nmysql'), patch.object(tool, 'stage') as stage:
+                with self.assertRaisesRegex(RuntimeError, 'running legacy'):
+                    tool.execute('update')
+                stage.assert_not_called()
+                self.assertIn('label=com.docker.compose.project='+self.c['project'], docker.call_args.args)
+
     def test_local_legacy_pair_is_only_a_joint_migration_baseline(self):
         pair=dict(self.pair(),contract={'api':'v1','state':'1','ops':'2'},native_trace=True,guard_enabled=False)
         (self.path/'old').mkdir()

@@ -238,6 +238,10 @@ class Deploy:
     def preflight(self):
         names=self.compose(None,'config','--services',capture=True).splitlines()
         require(self.service in names and 'mysql' in names and not set(names).intersection(EXTRAS),'Wrong service name or reserved risk service already defined')
+        # The base compose file omits services created by an older overlay.
+        running=docker('ps','--filter','label=com.docker.compose.project='+self.c['project'],
+                       '--format','{{.Label "com.docker.compose.service"}}',capture=True).splitlines()
+        require('guard' not in running, 'Disconnect and stop the running legacy external auditor before upgrading')
         for key in ['app_network','sub_network']:
             docker('network','inspect','--format','{{.Name}}',self.c[key],capture=True)
         cid=self.compose(None,'ps','-q',self.service,capture=True)

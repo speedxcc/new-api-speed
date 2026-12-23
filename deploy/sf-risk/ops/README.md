@@ -103,7 +103,7 @@ cd /www/dk_project/dk_app/newapi/newapi_xjh4
 ./deploy.sh install
 ```
 
-init-db 在一个事务中创建只读角色和 sf_block_events 视图。已存在同名角色时会中止，不轮换密码。若 DBA 已经初始化，核对 deploy/sf-risk/events.sql、只读权限、凭据和两个审计表后跳过此步。install 会实际以 risk_reader 检查只读状态和视图。
+init-db 在一个事务中创建只读角色和 sf_block_events 视图。已存在同名角色时会中止，不轮换密码。若 DBA 已经初始化，核对 [events.sql](../events.sql)、只读权限和凭据，确认视图只依赖原生审计表 `content_moderation_logs` 后跳过此步。install 会实际以 risk_reader 检查只读状态和视图。
 
 attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会拒绝替换。原件保存于配置目录下 deployments/legacy-deploy.sh，包含旧凭据，不可上传。未安装联合版本或已回滚到原版本时可使用 `bash scripts/deploy-risk.sh detach` 撤销入口。旧凭据如有暴露请另行轮换。
 
@@ -126,7 +126,7 @@ attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会�
 
 ### 升级到原生审计版本
 
-清单格式仍为 schema 2，组件契约为 API v2、状态 1、工具 3。旧工具拒绝新候选。先暂停自动更新并备份当前工具、配置、策略卷和数据库。原来曾启用外部检测的实例，请用旧工具先停用该服务及其上游接线，完成直连迁移。清除旧配置中的上游管理凭据及废弃开关。新工具只向 Worker 传递内部服务密钥、只读数据库密码和 New API 操作员密码。
+清单格式仍为 schema 2，组件契约为 API v2、状态 1、工具 3。旧工具拒绝新候选。先暂停自动更新并备份当前工具、配置、策略卷和数据库。原来曾启用外部检测的实例，请用旧工具先停用该服务及其上游接线，完成直连迁移。预检会检查当前 Compose 项目正在运行的服务，发现遗留的外部检测容器时会在切换前中止，不自动删除容器。清除旧配置中的上游管理凭据及废弃开关。新工具只向 Worker 传递内部服务密钥、只读数据库密码和 New API 操作员密码。
 
 使用该候选的工具包，核对 deploy.sh 指向的工具目录。已有 risk_reader 时在 Sub2API 数据库执行一次新版 [events.sql](../events.sql) 更新只读视图，不再执行 init-db。旧视图过渡期间 Worker 也只读原生来源。由旧版直连组合升级时首次必须联合 update。新装仍用 install。升级后核对镜像与服务，再恢复自动更新。首次回退应联合回滚到已安装的旧版直连组合。不能跨契约单独替换 Worker。
 
