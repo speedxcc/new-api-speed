@@ -55,7 +55,6 @@ import {
 } from './api'
 import { Editor } from './editor'
 import { Events, History } from './events'
-import { NativeKeywords } from './keywords'
 import { BanOptions, Suspensions } from './suspensions'
 
 export function SuspensionPage() {
@@ -73,11 +72,7 @@ export function RiskCenter({
     retry: 1,
   })
   const r = query.data
-  const healthy =
-    r &&
-    !query.isError &&
-    Math.abs(r.now - r.heartbeat) < 60 &&
-    (r.guardEnabled === false || r.guardVersion === r.policy.version)
+  const healthy = r && !query.isError && Math.abs(r.now - r.heartbeat) < 60
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
@@ -135,9 +130,7 @@ function Panel({
 }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const [selectedTab, setTab] = useState(management ? 'suspensions' : 'events')
-  const guard = r.guardEnabled !== false
-  const tab = selectedTab === 'rules' && !guard ? 'keywords' : selectedTab
+  const [tab, setTab] = useState(management ? 'suspensions' : 'events')
   const [edit, setEdit] = useState<Policy | null>(null)
   const [op, setOp] = useState<Decision | 'config' | null>(null)
   const verify = useSecureVerification()
@@ -286,10 +279,7 @@ function Panel({
           {t('Channels')} {r.channels.join(' / ')}
         </span>
         <span className='text-muted-foreground ms-auto text-xs'>
-          {t('Policy version')} {r.policy.version} ·{' '}
-          {guard
-            ? `Guard ${r.guardVersion || '—'}`
-            : t('Native mode · Guard off')}
+          {t('Policy version')} {r.policy.version} · {t('Sub2API native audit')}
         </span>
       </div>
       <Tabs
@@ -302,28 +292,18 @@ function Panel({
             {management ? (
               <TabsTrigger value='suspensions'>{t('Accounts')}</TabsTrigger>
             ) : (
-              <>
-                <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
-                {guard && (
-                  <TabsTrigger value='rules'>
-                    {t('Detection rules')}
-                  </TabsTrigger>
-                )}
-                <TabsTrigger value='keywords'>
-                  {t('Sub2API keywords')}
-                </TabsTrigger>
-              </>
+              <TabsTrigger value='events'>{t('Risk events')}</TabsTrigger>
             )}
             <TabsTrigger value='policy'>{t('Suspension policy')}</TabsTrigger>
             <TabsTrigger value='history'>{t('Action history')}</TabsTrigger>
           </TabsList>
         </div>
-        {dirty && tab !== 'keywords' && (
+        {dirty && (
           <div className='flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3'>
             <span className='me-auto text-sm' role='status'>
               {stale
                 ? t('Configuration changed. Reload before saving.')
-                : t('Unsaved rules and policy')}
+                : t('Unsaved suspension policy')}
             </span>
             <Button
               size='sm'
@@ -350,22 +330,14 @@ function Panel({
         <TabsContent value='events'>
           <Events report={r} busy={busy} decide={decide} />
         </TabsContent>
-        {(['rules', 'policy'] as const).map((mode) =>
-          mode === 'rules' && !guard ? null : (
-            <TabsContent value={mode} key={mode}>
-              <Editor
-                mode={mode}
-                policy={policy}
-                set={setEdit}
-                report={r}
-                busy={busy}
-                decide={decide}
-              />
-            </TabsContent>
-          )
-        )}
-        <TabsContent value='keywords' keepMounted>
-          <NativeKeywords active={tab === 'keywords'} />
+        <TabsContent value='policy'>
+          <Editor
+            policy={policy}
+            set={setEdit}
+            report={r}
+            busy={busy}
+            decide={decide}
+          />
         </TabsContent>
         <TabsContent value='history'>
           <History report={r} />

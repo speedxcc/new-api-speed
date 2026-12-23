@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Create a GHCR candidate or promote the exact pair approved on main."""
+import hashlib
+import time
 import json
 import os
 import secrets
@@ -12,6 +14,7 @@ import tempfile
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/sf-risk/ops'))
 from release_manifest import (ANNOTATION, CONTRACT, DEV, DIGEST, MAIN, REPO, SHA,
+                              DEV_TAGS, STAGING_TAGS, STABLE_TAGS,
                               decode_index, validate, verify_component)
 
 BASE = 'ghcr.io/speedxcc/'
@@ -196,11 +199,19 @@ def summary(data, title):
         for image, key in [(APP, 'app'), (RISK, 'risk')]:
             print('-', image + '@' + data[key]['digest'], 'from', data[key]['revision'], file=out)
         print('- Tools speedfaster-ops-' + data['candidate'], file=out)
+        if data.get('e2e') == 'n100-native-v1':
+            print('- N100 will report six checks to the SpeedFaster / N100 E2E commit status after deployment.', file=out)
 
 
 def candidate(ref, sha):
     rc = 'rc-' + ENV['GITHUB_RUN_ID'] + '-' + ENV['GITHUB_RUN_ATTEMPT']
     data = dict(schema=2, repository=REPO, ref=ref, sha=sha, candidate=rc, contract=CONTRACT)
+    # Opt in only development candidates. The host accepts one fixed local suite.
+    # The manifest never supplies a command, URL, credential or PR target.
+    if ref == DEV:
+        data['e2e'] = 'n100-native-v1'
+    if ENV['GITHUB_EVENT_NAME'] == 'push':
+        data.update(tools=tools_hash(), parent=ENV['BEFORE'])
     for key in ('app', 'risk'):
         digest = ENV[key.upper() + '_DIGEST']
         data[key] = (dict(revision=sha, digest=digest) if digest
@@ -219,7 +230,9 @@ def publish(ref, sha):
     data = json.loads((Path(ENV['RUNNER_TEMP']) / 'candidate.json').read_text())
     verify_manifest(data, 'rc-' + ENV['GITHUB_RUN_ID'] + '-' + ENV['GITHUB_RUN_ATTEMPT'], ref, sha)
     require(read('git', 'ls-remote', '--exit-code', 'origin', ref).split()[0] == sha, 'Branch moved')
-    tag(APP, data['index'], 'risk-staging' if ref == MAIN else 'risk-dev')
+    require(ref in (MAIN, DEV), 'Unexpected publish branch')
+    aliases = STAGING_TAGS if ref == MAIN else DEV_TAGS
+    tag(APP, data['index'], *aliases)
 
 
 def approved(ref, sha):
@@ -237,9 +250,128 @@ def approved(ref, sha):
     return data
 
 
+
+OWNER = 'speedxcc'
+STAGE = 'SpeedFaster / Staging E2E'
+DEV_CHECK = 'SpeedFaster / N100 E2E'
+
+
+def tools_hash():
+    base = Path(__file__).resolve().parents[1]
+    files = [base / 'scripts/deploy-risk.sh', base / 'deploy/sf-risk/events.sql']
+    files.extend(sorted(p for p in (base / 'deploy/sf-risk/ops').iterdir() if p.is_file()))
+    h = hashlib.sha256()
+    for p in files:
+        h.update(p.relative_to(base).as_posix().encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def current_status(sha, context):
+    rows = api('commits/' + sha + '/statuses?per_page=100')
+    return next((row for row in rows if row['context'] == context), {})
+
+
+def run_url(rc):
+    _, run, attempt = rc.split('-')
+    return f'https://github.com/{REPO}/actions/runs/{run}/attempts/{attempt}'
+
+
+def proof(data):
+    return dict(context=STAGE, target_url=run_url(data['candidate']),
+                description=data['candidate'] + ' ' + data['index'])
+
+
+def review_merge(sha, before):
+    require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid merge')
+    require(api('git/ref/heads/main')['object']['sha'] == sha, 'main moved')
+    pulls = [x for x in api('commits/' + sha + '/pulls?per_page=100')
+             if x.get('merge_commit_sha') == sha and x.get('merged_at')]
+    require(len(pulls) == 1, 'Expected one merged release PR')
+    pr = api('pulls/' + str(pulls[0]['number']))
+    head = pr['head']['sha']
+    require(pr['merged'] and pr['merged_by']['login'] == OWNER and pr['merge_commit_sha'] == sha
+            and pr['head']['repo']['full_name'] == pr['base']['repo']['full_name'] == REPO
+            and pr['head']['ref'] == 'develop' and pr['base']['ref'] == 'main'
+            and re.fullmatch(SHA, head), 'Owner merge of develop into main required')
+    require(read('git', 'show', '-s', '--format=%P', sha).split() == [before, head]
+            and read('git', 'rev-parse', sha + '^{tree}') == read('git', 'rev-parse', head + '^{tree}'),
+            'Use Create a merge commit with the tested tree')
+    # Schema changes and deployment migrations need a separate, operator-reviewed plan.
+    changes = read('git', 'diff', '--name-only', '--no-renames', before, sha, '--').splitlines()
+    for p in changes:
+        if p == 'services/sf-risk/store.mjs':
+            require(read('git', 'rev-parse', sha + ':' + p) == '1f0089444a703c66a48eca6a5f32110509121ffd'
+                    and before == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df', 'Review worker migration')
+        require(not (p.startswith('model/') or 'migration' in p.lower()
+                     or (p.endswith('.sql') and p != 'deploy/sf-risk/events.sql')), 'Review DB migration')
+    runs = api('actions/workflows/ci.yml/runs?event=pull_request&head_sha=' + head + '&per_page=30')
+    checks = [r for r in runs['workflow_runs'] if r['head_sha'] == head and r['head_branch'] == 'develop'
+              and r['head_repository']['full_name'] == REPO and r['event'] == 'pull_request'
+              and r['path'] == '.github/workflows/ci.yml' and r['created_at'] < pr['merged_at']
+              and any(p['number'] == pr['number'] for p in r['pull_requests'])]
+    require(checks and checks[0]['conclusion'] == 'success' and checks[0]['updated_at'] <= pr['merged_at'],
+            'Successful pre-merge PR CI required')
+    dev = current_status(head, DEV_CHECK)
+    match = re.fullmatch(r'(rc-[1-9][0-9]*-[1-9][0-9]*) · N100 6/6 通过', dev.get('description') or '')
+    require(match and dev['state'] == 'success' and dev['creator']['login'] == OWNER
+            and dev['target_url'] == run_url(match[1]) and dev['updated_at'] <= pr['merged_at'],
+            'Successful pre-merge N100 development E2E required')
+    run = api('actions/runs/' + match[1].split('-')[1])
+    require(run['head_sha'] == head and run['head_branch'] == 'develop'
+            and run['head_repository']['full_name'] == REPO and run['event'] == 'push'
+            and run['path'] == '.github/workflows/release-ghcr.yml' and run['conclusion'] == 'success'
+            and match[1] == f"rc-{run['id']}-{run['run_attempt']}", 'Unverified development workflow')
+    return pr['number']
+
+
+def stage_state(data):
+    row = current_status(data['sha'], STAGE)
+    require(all(row.get(k) == v for k, v in proof(data).items()), 'Staging evidence mismatch')
+    state = row['state']
+    require((state == 'pending' and row['creator']['login'] == 'github-actions[bot]')
+            or (state == 'success' and row['creator']['login'] == OWNER), 'Staging E2E failed or not trusted')
+    return state
+
+
+def automatic(ref, sha, command):
+    require(ref == MAIN and ENV['GITHUB_EVENT_NAME'] == 'push'
+            and ENV['GITHUB_ACTOR'] == ENV['GITHUB_TRIGGERING_ACTOR'] == OWNER
+            and ENV['GITHUB_RUN_ATTEMPT'] == '1', 'Owner push after PR merge required')
+    run = ENV['GITHUB_RUN_ID']
+    rc = 'rc-' + run + '-1'
+    data = download(run, rc)
+    verify_manifest(data, rc, MAIN, sha)
+    require(data.get('tools') == tools_hash() and data.get('parent') == ENV['BEFORE'], 'Tool or parent mismatch')
+    number = review_merge(sha, ENV['BEFORE'])
+    check_index(data)
+    require(inspect_digest(APP + ':staging') == data['index'], 'Candidate superseded')
+    if command == 'request':
+        args = ['gh', 'api', '--method', 'POST', 'repos/' + REPO + '/statuses/' + sha]
+        for k, v in dict(proof(data), state='pending').items():
+            args.extend(['-f', k + '=' + v])
+        read(*args)
+        summary(data, f'Waiting for N100 on merged PR #{number}')
+        for _ in range(90):
+            time.sleep(20)
+            if stage_state(data) == 'success':
+                return
+        raise SystemExit('N100 staging timeout')
+    require(command == 'automatic' and stage_state(data) == 'success', 'Staging E2E not complete')
+    verify_images(data)
+    check_index(data)
+    require(review_merge(sha, ENV['BEFORE']) == number and stage_state(data) == 'success'
+            and inspect_digest(APP + ':staging') == data['index'], 'Release authority changed')
+    tag(APP, data['index'], *STABLE_TAGS, 'latest')
+    # Sole VPS pointer. The separate manual workflow never writes this tag.
+    tag(APP, data['index'], 'auto-approved')
+    summary(data, f'Approved by owner merge of PR #{number} and N100 staging')
+
+
 def main(command):
     require(ENV['GITHUB_REPOSITORY'] == REPO, 'Wrong repository')
     ref, sha = ENV['GITHUB_REF'], ENV['GITHUB_SHA']
+    if command in ('request', 'automatic'):
+        return automatic(ref, sha, command)
     if command == 'plan':
         return plan(ref, sha)
     if command == 'publish':
@@ -254,7 +386,7 @@ def main(command):
     check_index(data)
     require(approved(ref, sha) == data, 'Candidate changed')
     # The server reads one pointer. The companion stays pinned via the release index.
-    tag(APP, data['index'], 'risk-stable')
+    tag(APP, data['index'], *STABLE_TAGS)
     tag(APP, data['index'], 'latest')
     summary(data, 'Promoted by ' + ENV['GITHUB_ACTOR'])
 

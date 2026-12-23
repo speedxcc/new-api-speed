@@ -23,9 +23,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { api } from '@/lib/api'
-
-import { type Report, type Policy, draft, valid, parseKeywords } from '../api'
+import { type Report, type Policy, draft, valid } from '../api'
 import { Editor } from '../editor'
 import { Events } from '../events'
 import { Suspensions } from '../suspensions'
@@ -33,30 +31,26 @@ import { Suspensions } from '../suspensions'
 const policy: Policy = {
   enabled: true,
   version: 1,
-  groups: ['policy_override'],
   threshold: 3,
   hours: 24,
   users: [15],
-  phrases: [],
 }
 const report: Report = {
   policy,
   heartbeat: 1,
-  guardVersion: 1,
   now: 100,
   channels: [5],
   targets: [{ uid: 15, name: 'riskcase', strikes: 0 }],
   actions: [],
-  stats: { total: 0, guard: 0, users: 0 },
+  stats: { total: 0, users: 0 },
   holds: [],
   events: [],
 }
 afterEach(() => vi.restoreAllMocks())
-function Form({ mode }: { mode: 'rules' | 'policy' }) {
+function Form() {
   const [p, set] = useState(policy)
   return (
     <Editor
-      mode={mode}
       policy={p}
       set={set}
       report={report}
@@ -65,41 +59,24 @@ function Form({ mode }: { mode: 'rules' | 'policy' }) {
     />
   )
 }
-function mount(mode: 'rules' | 'policy') {
+function mount() {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Form mode={mode} />
+      <Form />
     </QueryClientProvider>
   )
   return userEvent.setup()
 }
-test('empty preview is disabled and a new draft clears old results', async () => {
-  vi.spyOn(api, 'request').mockResolvedValue({
-    data: { success: true, data: { match: 'custom' } },
-  })
-  const user = mount('rules')
-  const run = screen.getByRole('button', { name: 'Run check' })
-  expect(run).toBeDisabled()
-  await user.type(screen.getByRole('textbox', { name: 'Test input' }), 'test')
-  await user.click(run)
-  expect(await screen.findByRole('status')).toHaveTextContent('Custom phrases')
-  await user.click(
-    screen.getByRole('switch', { name: 'Chinese · Bypass safeguards' })
-  )
-  expect(screen.queryByRole('status')).not.toBeInTheDocument()
-})
 test('removing the last target requires review mode', async () => {
-  const user = mount('policy')
+  const user = mount()
   await user.click(screen.getByRole('switch', { name: 'riskcase · #15' }))
   expect(screen.getByRole('alert')).toBeVisible()
   await user.click(screen.getByRole('switch', { name: 'Automatic suspension' }))
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
-test('duplicate normalized phrases, long input and invalid bounds prevent submission', () => {
+test('invalid policy bounds prevent submission', () => {
   expect(valid(policy)).toBe(true)
   for (const patch of [
-    { phrases: ['one', 'ＯＮＥ'] },
-    { phrases: ['X'.repeat(101)] },
     { hours: 0 },
     { threshold: 1 },
     { hours: 169 },
@@ -112,7 +89,7 @@ test('search narrows results and non-target events never offer a ban', async () 
   const user = userEvent.setup()
   const event = {
     trace: 'b'.repeat(32),
-    source: 'guard',
+    source: 'native',
     status: 'review',
     time: 100,
     model: 'small',
@@ -135,19 +112,13 @@ test('search narrows results and non-target events never offer a ban', async () 
   expect(await screen.findByText('No matching events')).toBeVisible()
 })
 
-test('native keywords handle pasted lists without Guard normalization', () => {
-  expect(parseKeywords(' a b \r\n\nab\n')).toEqual({
-    words: ['a b', 'ab'],
-    invalid: false,
-  })
-  expect(parseKeywords('Foo\nfOO').invalid).toBe(true)
-  expect(parseKeywords('🦊'.repeat(200)).invalid).toBe(false)
-  expect(parseKeywords('X'.repeat(201)).invalid).toBe(true)
-})
-
 test('drafting a legacy policy keeps graduated penalties off and preserves its version', () => {
   const legacy = { ...policy, version: 7, threshold: 2 }
-  const result = draft(legacy)
+  const result = draft({
+    ...legacy,
+    groups: [],
+    phrases: ['retired'],
+  } as Policy)
   expect(result).toEqual({
     ...legacy,
     tiered: false,

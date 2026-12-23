@@ -59,13 +59,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/verify":                    accessTokenAnyRule,
 
 	// Risk warnings and root-only controls require a browser session.
-	"GET /api/user/risk-warning":    accessTokenSessionRule,
-	"GET /api/risk-center/report":   accessTokenSessionRule,
-	"PUT /api/risk-center/config":   accessTokenSessionRule,
-	"GET /api/risk-center/keywords": accessTokenSessionRule,
-	"PUT /api/risk-center/keywords": accessTokenSessionRule,
-	"POST /api/risk-center/preview": accessTokenSessionRule,
-	"POST /api/risk-center/action":  accessTokenSessionRule,
+	"GET /api/user/risk-warning":   accessTokenSessionRule,
+	"GET /api/risk-center/report":  accessTokenSessionRule,
+	"PUT /api/risk-center/config":  accessTokenSessionRule,
+	"POST /api/risk-center/action": accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,

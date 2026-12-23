@@ -15,7 +15,7 @@ export function enforcement({db,targets,current,getUser,manage,now,log,reason}){
     LEFT JOIN events e ON e.trace=h.trace ORDER BY s.started DESC`)
   function progress(uid){
     const p=current()
-    const latest=one("SELECT trace,count(*) OVER() n FROM events WHERE uid=? AND status='strike' AND time>=? ORDER BY time DESC,rowid DESC LIMIT 1",uid,cutoff(now(),p.hours))
+    const latest=one("SELECT trace,count(*) OVER() n FROM events WHERE uid=? AND status='strike' AND source IN ('keyword','native') AND time>=? ORDER BY time DESC,rowid DESC LIMIT 1",uid,cutoff(now(),p.hours))
     const carry=p.tiered ? one('SELECT points FROM progression WHERE uid=? AND until_at>?',uid,now())?.points??0 : 0
     return {strikes:(latest?.n??0)+carry,carry,trace:latest?.trace}
   }
@@ -46,7 +46,7 @@ export function enforcement({db,targets,current,getUser,manage,now,log,reason}){
       if(disable){
         if(!p.users.includes(uid))throw Error('not_allowed')
         if(trace){
-          if(!one("SELECT 1 FROM events WHERE uid=? AND trace=? AND status='strike' AND time>=?",uid,trace,cutoff(now(),p.hours)))throw Error('no_strike')
+          if(!one("SELECT 1 FROM events WHERE uid=? AND trace=? AND status='strike' AND source IN ('keyword','native') AND time>=?",uid,trace,cutoff(now(),p.hours)))throw Error('no_strike')
         }else{
           if(!manual||!actor||!note)throw Error('no_strike')
           trace=randomUUID()

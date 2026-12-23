@@ -297,9 +297,9 @@ export function Suspensions({
               ? t('Temporary suspension')
               : t('Permanent suspension')
           }
-          let source = h?.source
-          if (source === 'keyword') source = t('Sub2API keywords')
-          if (source === 'native') source = 'Sub2API'
+          let source
+          if (h?.source === 'keyword') source = t('Keyword')
+          if (h?.source === 'native') source = 'Sub2API'
           return (
             <div
               key={u.uid}
@@ -394,7 +394,7 @@ export function Suspensions({
       </div>
       <p className='text-muted-foreground text-xs'>
         {t(
-          'Only the listed test accounts can be selected. Counts reflect the saved policy.'
+          'Only listed accounts are eligible. Counts reflect the saved policy.'
         )}
       </p>
     </div>

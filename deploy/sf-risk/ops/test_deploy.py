@@ -22,7 +22,7 @@ class DeploymentTests(unittest.TestCase):
         return dict(app=dict(digest='sha256:' + '1' * 64, revision='a' * 40),
                     risk=dict(digest='sha256:' + '2' * 64, revision='b' * 40),
                     sha='c' * 40, candidate='rc-1-1', ref=deploy.CHANNELS['risk-stable'],
-                    schema=2, contract={'api': 'v1', 'state': '1', 'ops': '2'},
+                    schema=2, contract=deploy.CONTRACT,
                     repository='speedxcc/new-api-speed')
 
     def test_release_selection_pins_production_and_validates_source(self):
@@ -32,10 +32,16 @@ class DeploymentTests(unittest.TestCase):
                                'annotations': {'io.speedfaster.release': json.dumps(d)}})
         with patch.object(deploy, 'docker', return_value=index(data)) as docker:
             self.assertEqual(deploy.channel_manifest(self.c, data['sha']), data)
-            self.assertTrue(docker.call_args.args[-1].endswith(':risk-stable'))
+            self.assertTrue(docker.call_args.args[-1].endswith(':stable'))
+            for tag in ('stable', 'risk-stable'):
+                cfg = {**self.c, 'release_channel': tag}
+                self.assertEqual(deploy.channel_manifest(cfg, data['sha']), data)
+                self.assertTrue(docker.call_args.args[-1].endswith(':'+tag))
+                with self.assertRaises(ValueError):
+                    deploy.channel_manifest(cfg, 'a' * 40)
             with self.assertRaises(ValueError):
                 deploy.channel_manifest(self.c, 'a' * 40)
-            for channel in ('risk-staging', 'risk-dev'):
+            for channel in ('staging', 'dev', 'risk-staging', 'risk-dev'):
                 docker.return_value = index({**data, 'ref': deploy.CHANNELS[channel]})
                 deploy.channel_manifest({**self.c, 'release_channel': channel}, data['sha'])
                 self.assertTrue(docker.call_args.args[-1].endswith(':sha-' + data['sha']))
@@ -45,13 +51,31 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deploy.channel_manifest(self.c)
 
+    def test_historical_feature_ref_is_only_for_installed_development(self):
+        old = dict(self.pair(),ref='refs/heads/feature/sub2api-risk-control',native_trace=True)
+        self.assertEqual(deploy.validate_installed(old, 'refs/heads/develop')['ref'], old['ref'])
+        with self.assertRaises(RuntimeError):
+            deploy.validate_installed(old, 'refs/heads/main')
+        for override in [dict(native_trace=False),dict(guard_enabled=True)]:
+            with self.assertRaises(RuntimeError):
+                deploy.validate_installed({**old, **override}, 'refs/heads/develop')
+        for ref in [old['ref'], 'refs/heads/develop', 'refs/heads/main']:
+            with self.assertRaises(ValueError):
+                deploy.validate(old, ref)
+        with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
+                patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}):
+            tool = deploy.Deploy({**self.c, 'release_channel':'dev'})
+            with patch.object(deploy, 'images', return_value=old), patch.object(tool, 'verify_active'):
+                with self.assertRaisesRegex(RuntimeError,'joint update'):
+                    tool.stage('image', risk_only=True)
+
     def test_shared_sha_requires_current_dev_rc(self):
         main = self.pair()
         dev = {**main, 'ref':deploy.CHANNELS['risk-dev'], 'candidate':'rc-2-1'}
         def index(data):
             return json.dumps({'mediaType':'application/vnd.oci.image.index.v1+json',
                                'annotations':{'io.speedfaster.release':json.dumps(data)}})
-        c = {**self.c, 'release_channel':'risk-dev'}
+        c = {**self.c, 'release_channel':'dev'}
         with patch.object(deploy, 'docker', side_effect=map(index, [main,dev,dev])) as fetch:
             self.assertEqual(deploy.channel_manifest(c,dev['sha']), dev)
             self.assertTrue(fetch.call_args.args[-1].endswith(':rc-2-1'))
@@ -69,7 +93,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn('SHARED_KEY_ID',env)
         before = dict(app_id='a',proxy_id='p',trace_config='t',risk_id='r')
         after = dict(before,route_env=deploy.route_environment(c))
-        self.assertEqual(deploy.changed_services('app',before,after), ['risk','guard'])
+        self.assertEqual(deploy.changed_services('app',before,after), ['risk'])
         self.assertEqual(deploy.changed_services('app',after,after), [])
         with self.assertRaises(RuntimeError):
             deploy.route_environment(dict(self.c,key_routes=routes))
@@ -100,15 +124,15 @@ class DeploymentTests(unittest.TestCase):
             key = 'app' if ref == 'old-app' else 'risk'
             return ref, {'org.opencontainers.image.revision': pair[key]['revision'],
                          'org.opencontainers.image.source': 'https://github.com/speedxcc/new-api-speed',
-                         'io.speedfaster.component': key, 'io.speedfaster.ops.version': '2',
-                         'io.speedfaster.api': 'v1', 'io.speedfaster.state': 'incompatible'}
+                         'io.speedfaster.component': key, 'io.speedfaster.ops.version': deploy.CONTRACT['ops'],
+                         'io.speedfaster.api': deploy.CONTRACT['api'], 'io.speedfaster.state': 'incompatible'}
         with patch.object(deploy, 'docker') as docker, patch.object(deploy, 'inspect_image', side_effect=inspect):
             with self.assertRaisesRegex(ValueError, 'state'):
                 deploy.resolve_images(self.c, pair, current, True)
             docker.assert_called_once_with('pull', '--quiet', 'ghcr.io/speedxcc/sf-risk@' + pair['risk']['digest'], timeout=1200)
 
-    def test_failed_partial_rollout_only_restores_worker_and_guard(self):
-        before = dict(app_id='a', risk_id='r1', native_trace=True, guard_enabled=True, ref='main')
+    def test_failed_partial_rollout_only_restores_worker(self):
+        before = dict(app_id='a', risk_id='r1', native_trace=True, contract=deploy.CONTRACT, ref='main')
         after = {**before, 'risk_id': 'r2'}
         with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
                 patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), patch.object(deploy, 'images', side_effect=[before, after]):
@@ -119,7 +143,7 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'bad'):
                     tool.switch('next', True)
                 self.assertEqual([c.args for c in act.call_args_list],
-                                 [('next', ['risk', 'guard']), ('old', ['risk', 'guard'])])
+                                 [('next', ['risk']), ('old', ['risk'])])
                 mysql.assert_not_called()
                 self.assertEqual(deploy.load(tool.current), tool.state)
 
@@ -127,20 +151,39 @@ class DeploymentTests(unittest.TestCase):
         current = deploy.overlay(self.c, self.path, 'app:v', 'risk:v')
         services = current['services']
         self.assertEqual(set(services), {'new-api', 'risk'})
-        self.assertEqual(services['risk']['environment']['SF_GUARD_ENABLED'],'false')
+        env = services['risk']['environment']
+        self.assertNotIn('SF_GUARD_ENABLED',env)
+        self.assertFalse(any(k.startswith('SF_SUB_ADMIN') for k in env))
         self.assertFalse((self.path/'trace.conf').exists())
-        services = deploy.overlay({**self.c,'guard_enabled':True},self.path,'app:v','risk:v')['services']
-        self.assertEqual(set(services), {'new-api','risk','guard'})
-        self.assertEqual(services['risk']['environment']['SF_GUARD_ENABLED'],'true')
         self.assertFalse(any('ports' in service for service in services.values()))
         self.assertNotIn('test-operator-only', json.dumps(current))
         self.assertNotIn('test-reader-only', json.dumps(current))
-        self.assertNotIn('environment', services['guard'])
         self.assertEqual(services['risk']['environment']['AUTO_DISABLE'], 'false')
-        self.assertIn('sfpolicy:/policy:ro', services['guard']['volumes'])
         self.assertIn('sfstate:/state', services['risk']['volumes'])
         self.c['sub_network'] = self.c['app_network']
         self.assertEqual(len(deploy.overlay(self.c, self.path, 'app:v', 'risk:v')['networks']), 1)
+
+    def test_live_legacy_overlay_blocks_update_even_when_not_in_base_compose(self):
+        with patch.object(deploy, 'STORE', self.path), patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), \
+                patch.object(deploy, 'docker', side_effect=['unix:///test', 'mysql\nnew-api\nrisk\nguard']) as docker:
+            tool = deploy.Deploy(self.c)
+            with patch.object(tool, 'compose', return_value='new-api\nmysql'), patch.object(tool, 'stage') as stage:
+                with self.assertRaisesRegex(RuntimeError, 'running legacy'):
+                    tool.execute('update')
+                stage.assert_not_called()
+                self.assertIn('label=com.docker.compose.project='+self.c['project'], docker.call_args.args)
+
+    def test_local_legacy_pair_is_only_a_joint_migration_baseline(self):
+        pair=dict(self.pair(),contract={'api':'v1','state':'1','ops':'2'},native_trace=True,guard_enabled=False)
+        (self.path/'old').mkdir()
+        with patch.object(deploy,'STORE',self.path):
+            deploy.save(self.path/'old'/'images.json',pair)
+            self.assertEqual(deploy.images('old'),pair)
+            with self.assertRaises(ValueError):
+                deploy.validate(pair,pair['ref'])
+            deploy.save(self.path/'old'/'images.json',dict(pair,guard_enabled=True))
+            with self.assertRaises(RuntimeError):
+                deploy.images('old')
 
     def test_reject_unexpected_entry_without_modification(self):
         self.c['compose'] = str(self.path / 'docker-compose.yml')
@@ -157,11 +200,11 @@ class DeploymentTests(unittest.TestCase):
                 patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}):
             tool = deploy.Deploy(self.c)
             with patch.object(tool, 'recover') as recover:
-                deploy.save(tool.pending, {'active': 'old', 'services': ['new-api', 'risk', 'guard']})
+                deploy.save(tool.pending, {'active': 'old', 'services': ['new-api', 'risk']})
                 with self.assertRaisesRegex(RuntimeError, 'joint update'):
                     tool.execute('rollback', risk_only=True)
                 recover.assert_not_called()
-                deploy.save(tool.pending, {'active': 'old', 'services': ['risk', 'guard']})
+                deploy.save(tool.pending, {'active': 'old', 'services': ['risk']})
                 tool.execute('rollback', risk_only=True)
                 recover.assert_called_once()
 

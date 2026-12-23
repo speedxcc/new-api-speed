@@ -1,7 +1,7 @@
 {
   "health_url": "http://127.0.0.1:3000/api/status",
   "image_owner": "ghcr.io/speedxcc",
-  "release_channel": "risk-stable",
+  "release_channel": "stable",
   "project": "newapi_xjh4",
   "compose": "/www/dk_project/dk_app/newapi/newapi_xjh4/docker-compose.yml",
   "service": "new-api",
@@ -19,13 +19,10 @@
   "shared_user_id": 0,
   "shared_key_id": 0,
   "targets": "",
-  "guard_enabled": false,
   "direct_channels_ready": false,
   "secrets": {
     "SF_RISK_SECRET": "",
     "READER_PW": "",
-    "OPERATOR_PW": "",
-    "SF_SUB_ADMIN_EMAIL": "",
-    "SF_SUB_ADMIN_PASSWORD": ""
+    "OPERATOR_PW": ""
   }
 }

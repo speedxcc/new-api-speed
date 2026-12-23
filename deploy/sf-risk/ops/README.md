@@ -9,7 +9,7 @@
 | 组件 | 来源 | 部署方式 |
 | --- | --- | --- |
 | New API | `ghcr.io/speedxcc/new-api-speed`，仓库根 Dockerfile | 按清单 app.digest 选择已验证的镜像 |
-| Guard 与 Worker | `ghcr.io/speedxcc/sf-risk`，[独立模块](../../../services/sf-risk/) | 按 risk.digest 选择同一镜像，默认仅启动 worker.mjs，按需增加 guard.mjs |
+| Worker | `ghcr.io/speedxcc/sf-risk`，[独立模块](../../../services/sf-risk/) | 按 risk.digest 选择镜像，只启动 worker.mjs |
 | 追踪 | New API 渠道额外设置 | HTTP 转发时内置生成 32 位十六进制 ID，保留独立的前台请求号 |
 | Sub2API、MySQL、PostgreSQL、Redis | 已有服务 | 不重建 |
 
@@ -35,16 +35,22 @@
 
 ## 候选构建和生产审批
 
-1. 推送 `feature/sub2api-risk-control` 或 `main` 后，Build GHCR candidate 先计算需要构建的组件，测试通过后组合清单。失败可能留下临时标签，只使用成功任务的清单。
-2. 每次构建产生 `rc-运行ID-尝试次数`，同一候选的两个镜像共用这个标签和 `sha-完整提交号`。开发分支只移动 New API 的 `risk-dev`，主干只移动 `risk-staging`。工作流附件包括 `manifest-rc-…` 下的 candidate.json 和 `speedfaster-ops-rc-…` 工具包。记录两个 digest、源提交和候选编号，保存需要长期留档的附件。
+1. 推送 `develop` 或 `main` 后，Build GHCR candidate 先计算需要构建的组件，测试通过后组合清单。失败可能留下临时标签，只使用成功任务的清单。
+2. 每次构建产生 `rc-运行ID-尝试次数`，同一候选的两个镜像共用这个标签和 `sha-完整提交号`。开发分支发布 New API 索引到 `dev` 和兼容标签 `risk-dev`，主干发布到 `staging` 和 `risk-staging`。同组标签应指向同一个索引摘要。工作流附件包括 `manifest-rc-…` 下的 candidate.json 和 `speedfaster-ops-rc-…` 工具包。记录两个 digest、源提交和候选编号，保存需要长期留档的附件。
 3. 只有主干候选可以申请晋级。在预发布环境验收后，核对实际镜像摘要与该次构建摘要相同，检查数据库兼容性、备份、上个可回滚版本和审批范围。验收由负责人执行，当前未自动部署预发布环境。主干前移、候选重跑或附件过期时重新选择有效候选并验收。
 4. **正式启用前**先让这两份工作流经代码审查进入默认分支，关闭旧版直接发布路径，限制主干写入及工作流修改权限。仓库 Settings → Environments 中配置 production，仅允许 main，建议开启 Required reviewers。单人团队可由仓库所有者确认，要求双人复核时另配审核人并禁止自批。环境名称本身不会强制额外审批。当前开发分支推送不改变这些远端设置。
 5. 由 speedxcc 在 Actions → Approve and promote GHCR candidate → Run workflow 选择 main，填写 Run ID、Attempt 和 `APPROVE <40 位提交号>`。工作流核实所有者、主干、候选工作流路径、构建结果、当前提交、附件和镜像摘要。晋级任务引用 production 环境并再次校验。禁止重跑旧审批任务，需重新手动发起审批。
-6. 晋级按摘要复制 New API 清单到 `risk-stable` 和兼容标签 `latest`，风控版本由同一 OCI 清单的 risk.digest 锁定。无重建、无 SSH。两个别名逐个写入，若中途失败先核对标签再处理，生产部署只认 risk-stable。启用前停用任何按 latest 自动更新生产的外部工具。生产部署仍需单独执行，镜像晋级不包含部署或数据库变更。
+6. 晋级按摘要复制 New API 清单到 `stable`、兼容标签 `risk-stable` 和 `latest`，风控版本由同一 OCI 清单的 risk.digest 锁定。无重建、无 SSH。标签更新可能部分成功，遇到异常先核对各标签摘要。新生产配置只读取 stable，过渡期原配置可继续读取 risk-stable。启用前停用任何按 latest 自动更新生产的外部工具。生产部署仍需单独执行，镜像晋级不包含部署或数据库变更。
 
 - 主机按摘要拉取变化的镜像，并分别核对它们的源提交。摘要或版本异常会在切换前中止。SHA 标签仍可被有写权限的人重新发布，所以应限制仓库和包的写权限。部署记录 `images.json` 保存提交号、风控摘要及本机镜像 ID。版本回滚使用本地标签。
-- 风控源码、Dockerfile、工作流、脱敏部署工具和规则模板都在同一 Git 仓库维护。部署工具通过工作流附件 `speedfaster-ops-<候选编号>` 单独交付。若以后变更脚本、部署配置或 SQL，需审核并另行更新工具包，破坏兼容性时同步提升工具版本。日常更新不执行远程下载的新脚本。
+- 风控源码、Dockerfile、工作流、脱敏部署工具和处罚配置模板都在同一 Git 仓库维护。部署工具通过工作流附件 `speedfaster-ops-<候选编号>` 单独交付。若以后变更脚本、部署配置或 SQL，需审核并另行更新工具包，破坏兼容性时同步提升工具版本。日常更新不执行远程下载的新脚本。
 - 工作流使用仓库的 `GITHUB_TOKEN` 和 `packages: write`。如包已存在，确认该仓库对两个包都有写权限。私有包拉取需先在部署账号下使用有权读这两个包的 GitHub 账号登录 `docker login ghcr.io -u GITHUB用户名`，交互输入仅授予 `read:packages` 的个人访问令牌（classic）。不要将令牌放进命令、配置样例或仓库。参见 [GitHub Container Registry 文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
+
+## 分支和标签迁移
+
+- 日常集成分支为 `develop`，临时功能分支合入后触发。保留 `feature/sub2api-risk-control` 作为历史基线，停止向它推送。旧分支自身仍有旧工作流，继续推送可能覆盖兼容标签。上游合并分支独立执行测试。
+- N100 先暂停自动更新，备份配置、工具与当前版本，更新部署工具、运维中心及其 n100 目录内的更新器。设置 release_channel 为 dev。验证候选来源为 develop 后恢复自动更新。新工具允许旧分支已安装的直连组合联合回滚。旧分支标签不能作为新候选，首次跨分支必须联合更新。
+- 兼容别名只兼容标签名称。旧更新器绑定旧 Git 分支，需一并更新。main 未接收此改动前继续沿用此前的发布规则。staging 和 stable 将在对应主干构建与正式审批后分别产生。没有任何通过 dev 写入生产标签的路径。
 
 ## 首次准备
 
@@ -55,20 +61,19 @@
 
 | 配置 | 如何填写 |
 | --- | --- |
-| image_owner、release_channel | 默认 ghcr.io/speedxcc 和 risk-stable。开发环境显式选择 risk-dev，预发布选择 risk-staging。旧测试配置移除 branch，补齐这两项 |
+| image_owner、release_channel | 默认 ghcr.io/speedxcc 和 stable。开发环境显式选择 dev，预发布选择 staging。旧标签 risk-dev、risk-staging、risk-stable 仍可读取。旧测试配置移除 branch，补齐这两项 |
 | project、compose、service | 现有 Compose 项目名、原 docker-compose.yml 绝对路径、new-api。示例路径来自用户的脚本 |
-| app_network、sub_network | 现有 New API 网络及 Sub2API 与 PostgreSQL 共用的容器内网。可以相同。确保 risk 和 guard 未被其他实例占用 |
+| app_network、sub_network | 现有 New API 网络及 Sub2API 与 PostgreSQL 共用的容器内网。可以相同。确保 risk 未被其他实例占用 |
 | sub_host、sub_port、pg_host、pg_port、pg_database | 内网 DNS、容器端口、实际 Sub2API 数据库名。避免与已有服务重名。New API 容器内监听 3000 |
 | pg_container、pg_owner | 仅首次显式初始化视图时使用。要求对应 PostgreSQL 容器可以通过本地 socket 以有授权的角色运行 psql |
 | key_routes | 按 Sub2API 用户和 Key 的数字 ID 绑定可计次的 New API 渠道，示例见下文。只填写数字 ID |
 | channels、shared_user_id、shared_key_id | 保留旧版单 Key 配置。使用 key_routes 时删除这三个字段，或保留默认空数组和两个零值 |
 | operator、OPERATOR_PW | 专用 New API 普通管理员账号和密码，要求 role=10，支持密码验证。不得使用超级管理员或用户个人凭据 |
 | SF_RISK_SECRET、READER_PW | init 随机生成。前者仅供 New API 和 worker 通信，后者仅供 PostgreSQL 的 risk_reader |
-| SF_SUB_ADMIN_EMAIL、SF_SUB_ADMIN_PASSWORD | 可选，不填时关闭原生关键词的配置接口，已有检测不受影响。填写后 worker 可获得 Sub2API 管理员权限，需评估授权与网络隔离 |
 | targets | 默认空，格式为 15:example,16:example2。只在完成核对后指定普通用户。已有策略先在页面移除旧目标再改文件 |
 | health_url | 原脚本使用 http://127.0.0.1:3000/api/status。仅绑定内网时可设为空，仍会检测容器内 API |
 
-内部网络使用 HTTP，限制网络成员，保持 8090、8091、8080 不发布到宿主机。Docker 管理员可读取容器环境。跨机部署需另行设计加密通信及凭据托管。
+内部网络使用 HTTP，限制网络成员，保持 8091、8080 不发布到宿主机。Docker 管理员可读取容器环境。跨机部署需另行设计加密通信及凭据托管。
 
 ## 多 Key 计次
 
@@ -104,35 +109,38 @@ cd /www/dk_project/dk_app/newapi/newapi_xjh4
 ./deploy.sh install
 ```
 
-init-db 在一个事务中创建只读角色和 sf_block_events 视图。已存在同名角色时会中止，不轮换密码。若 DBA 已经初始化，核对 deploy/sf-risk/events.sql、只读权限、凭据和两个审计表后跳过此步。install 会实际以 risk_reader 检查只读状态和视图。
+init-db 在一个事务中创建只读角色和 sf_block_events 视图。已存在同名角色时会中止，不轮换密码。若 DBA 已经初始化，核对 [events.sql](../events.sql)、只读权限和凭据，确认视图只依赖原生审计表 `content_moderation_logs` 后跳过此步。install 会实际以 risk_reader 检查只读状态和视图。
 
 attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会拒绝替换。原件保存于配置目录下 deployments/legacy-deploy.sh，包含旧凭据，不可上传。未安装联合版本或已回滚到原版本时可使用 `bash scripts/deploy-risk.sh detach` 撤销入口。旧凭据如有暴露请另行轮换。
 
 ## 从代理模式迁移到直连
 
 1. 暂停旧版自动更新。在内网核实 New API 可以直接访问 Sub2API。分离的 Docker 网络需预先配置可达的内网地址，Worker 跨网不会自动给 New API 提供路由。
-2. 将原先使用追踪代理的渠道改为实际 Sub2API 基址。关闭指向旧 Guard 的提示词审计，保留原生关键词预拦截。只在确认直连可用后，在私有配置设置 `direct_channels_ready: true`。迁移期间先关闭自动处罚，旧网关直连期间可能没有计次。
-3. 已有只读角色的环境用数据库所有者执行新版 [events.sql](../events.sql) 更新视图。视图只纳入 pre_block 的关键词、内容拦截和哈希拦截，以及可选的 Guard 严重拦截。不要重复创建角色。
-4. 用同版本的工具联合更新。新镜像必须声明 io.speedfaster.native-trace=1。健康检查后只移除本项目废弃的代理和关闭的 Guard。首次直连版本建立新基线，不提供到旧代理的版本回滚。工具不会修改业务渠道或 Sub2API 审计配置。
+2. 将原先使用追踪代理的渠道改为实际 Sub2API 基址。关闭指向旧检测服务的提示词审计，保留原生关键词预拦截。只在确认直连可用后，在私有配置设置 `direct_channels_ready: true`。迁移期间先关闭自动处罚，旧网关直连期间可能没有计次。
+3. 已有只读角色的环境用数据库所有者执行新版 [events.sql](../events.sql) 更新视图。视图只纳入 pre_block 的关键词、内容拦截和哈希拦截。不要重复创建角色。
+4. 用同版本的工具联合更新。新镜像必须声明 io.speedfaster.native-trace=1。健康检查后只移除本项目废弃的代理。首次直连版本建立新基线，不提供到旧代理的版本回滚。工具不会修改业务渠道或 Sub2API 审计配置。
 5. 在渠道额外设置开启 Sub2API 请求追踪并验证后再启用计次。后续版本可以在直连版本之间联合回滚或单独回滚风控。切换前确认上游审计模式与目标版本一致。
 
 ## 首次业务接线
 
-- 默认使用原生风控。开启风控和内容审核，选择 pre_block 与 keyword_only，确认目标分组被覆盖，保持共享用户自动封禁关闭。需要外部内容审核时再配置审核服务。guard_enabled 默认为 false，页面仅显示原生关键词与处罚功能。
-- 如需增强检测，先将 guard_enabled 改为 true，使用 update risk 加载 Worker 和 Guard 后，再将 Sub2API 提示词审计指向 http://guard:8090，模型 local-policy。关闭时先在 Sub2API 停用该审计节点，再改回 false 并更新。保留策略卷。
+- 在 Sub2API 管理原生风控。启用 pre_block 和目标分组，按需配置原生词表，关闭共享账号自动封禁。New API 只显示归属与处罚，不管理词表。
 - 用测试渠道直连 Sub2API，打开 Sub2API 请求追踪。保持 ERROR_LOG_ENABLED=true。仅共用 HTTP 转发路径支持此功能，WebSocket 和独立任务传输不承诺覆盖。
-- 在本地隔离环境先验证正常与拦截请求、Request ID 和用户的唯一关联。线上切换前另行安排受控验证。初始化默认不自动封禁；Guard 和原生关键词仍可拦截请求。已有持久化策略优先于启动默认值。未配置 targets 时不处罚账号。
+- 在本地隔离环境先验证正常与拦截请求、Request ID 和用户的唯一关联。线上切换前另行安排受控验证。初始化默认不自动封禁；Sub2API 原生策略仍可拦截请求。已有持久化策略优先于启动默认值。未配置 targets 时不处罚账号。
 - 工具不直接修改生产渠道、审计开关、用户或订阅数据，也不自动重置数据库内容。上述接线与专用身份需单独确认。
 
 ## 日常操作
 
-首次切入 v2 必须更新工具包，保留私有配置、原部署目录和历史标签。原有 v1 管理的实例首次用 `./deploy.sh update` 完整建立 v2 基线。全新安装仍用 install。旧镜像缺少 v2 声明，不能直接单独替换风控。v2 工具读取旧渠道失败会中止，不会绕过清单校验。
+### 升级到原生审计版本
+
+清单格式仍为 schema 2，组件契约为 API v2、状态 1、工具 3。旧工具拒绝新候选。先暂停自动更新并备份当前工具、配置、策略卷和数据库。原来曾启用外部检测的实例，请用旧工具先停用该服务及其上游接线，完成直连迁移。预检会检查当前 Compose 项目正在运行的服务，发现遗留的外部检测容器时会在切换前中止，不自动删除容器。清除旧配置中的上游管理凭据及废弃开关。新工具只向 Worker 传递内部服务密钥、只读数据库密码和 New API 操作员密码。
+
+使用该候选的工具包，核对 deploy.sh 指向的工具目录。已有 risk_reader 时在 Sub2API 数据库执行一次新版 [events.sql](../events.sql) 更新只读视图，不再执行 init-db。旧视图过渡期间 Worker 也只读原生来源。由旧版直连组合升级时首次必须联合 update。新装仍用 install。升级后核对镜像与服务，再恢复自动更新。首次回退应联合回滚到已安装的旧版直连组合。不能跨契约单独替换 Worker。
 
 在原应用目录执行，update 自动按镜像 ID 对比，组合不变时跳过。若手动改变网络、凭据或宿主机 Compose 配置，需要单独规划配置重载。镜像增量更新不会自动处理此类变更。
 
 ```bash
 ./deploy.sh                # 按配置的渠道选择版本，仅切换变化的服务
-./deploy.sh update risk    # 只切换 Worker 和已启用的 Guard，要求候选与运行中的应用完全匹配
+./deploy.sh update risk    # 只切换 Worker，要求候选与运行中的应用完全匹配
 ./deploy.sh rollback risk  # 用本机上一次已部署风控镜像，保留当前应用
 ./deploy.sh deploy "$SHA"  # 可选，SHA 为已发布的完整 40 位提交号
 ./deploy.sh status         # 服务、旧记录、联合版本和健康状态
@@ -153,4 +161,4 @@ attach 比较原脚本去掉密码赋值行后的内容指纹，版本不符会�
 
 在仓库根目录运行 `python3 -B deploy/sf-risk/ops/test_deploy.py` 和 `python3 -B scripts/test_ghcr.py` 做离线检查。风控单元测试在 `services/sf-risk` 下执行 `node --test`，或运行临时容器并为 /tmp 提供可写 tmpfs。正式运行的 worker 根文件系统为只读。
 
-v2 演练使用回环 Registry、独立 Compose 项目、合成版本、真实 MySQL 和 PostgreSQL 及模拟上游。验证了首次升级、仅风控切换、仅应用切换、重复更新、错配拒绝、离线风控回滚、应用升级后的风控回滚和故障注入后的自动恢复。临时仓库演练使用模拟审批记录，验证晋级前后索引摘要不变。
+历史 v2 演练使用回环 Registry、独立 Compose 项目、合成版本、真实 MySQL 和 PostgreSQL 及模拟上游。验证了首次升级、仅风控切换、仅应用切换、重复更新、错配拒绝、离线风控回滚、应用升级后的风控回滚和故障注入后的自动恢复。临时仓库演练使用模拟审批记录，验证晋级前后索引摘要不变。

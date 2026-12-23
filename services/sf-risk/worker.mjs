@@ -1,7 +1,6 @@
 import {enforcement} from './enforcement.mjs'
 import {loadPolicy,savePolicy} from './config.mjs'
 import {startAdmin} from './admin.mjs'
-import {labClient,keywordService} from './keywords.mjs'
 import pg from 'pg'
 import {readerConfig} from './reader.mjs'
 import {setTimeout as sleep} from 'node:timers/promises'
@@ -11,7 +10,6 @@ import {openStore} from './store.mjs'
 import {manage,getUser,lookup,logout} from './gateway.mjs'
 
 const env=process.env
-const guardEnabled=env.SF_GUARD_ENABLED==='true'
 const targets=parseTargets(env.TARGETS)
 const routes=keyRoutes(env)
 const {channels}=routes
@@ -30,7 +28,7 @@ const count=uid=>progress(uid).strikes
 
 async function handle(e){
   // Pre-upgrade pending rows have no trustworthy route. Never guess a binding.
-  const allowedForKey=e.source==='guard'&&!guardEnabled ? [] : allowedChannels(routes,e)
+  const allowedForKey=['keyword','native'].includes(e.source) ? allowedChannels(routes,e) : []
   const page=allowedForKey.length ? await lookup(e.trace) : null
   const result=page ? match(e,page,allowedForKey,now()) : 'mismatch'
   if(result==='pending')throw Error('missing_log')
@@ -52,7 +50,7 @@ async function tick(){
   const cursor=one("SELECT value FROM meta WHERE key='cursor'")?.value??start
   const startAt=Math.max(start,cursor-180,cutoff(now(),hours))
   const t=now()
-  const rows=await readBlocks(pgPool,routes,startAt,t+1,guardEnabled)
+  const rows=await readBlocks(pgPool,routes,startAt,t+1)
   db.enqueue(rows,routes,t)
   for(const e of db.pending(now())){
     try{await handle(e)}
@@ -67,8 +65,6 @@ async function tick(){
 }
 
 function update(body,actor){
-  if(!guardEnabled && (JSON.stringify(body.groups)!==JSON.stringify(policy.groups) ||
-     JSON.stringify(body.phrases)!==JSON.stringify(policy.phrases)))throw Error('invalid_policy')
   const next=savePolicy(body,targets,actor)
   policy=next
   enabled=next.enabled
@@ -96,26 +92,20 @@ async function decide({action:kind,uid,trace,minutes,note},actor){
 }
 
 async function report(){
-  let guardVersion=0
-  if(guardEnabled)try{
-    const res=await fetch('http://guard:8090/health',{signal:AbortSignal.timeout(1600),redirect:'error'})
-    if(res.ok)guardVersion=Number(await res.text())
-  }catch{/* dashboard still works when the scanner is unavailable */}
-  return {policy,guardEnabled,guardVersion,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
+  return {policy,now:now(),heartbeat:one("SELECT value FROM meta WHERE key='heartbeat'")?.value??0,
     targets:[...targets].map(([uid,name])=>({uid,name,...progress(uid),warning:warning(uid)})),
     holds:holds(),channels,
-    keywordChanges:all('SELECT * FROM keyword_changes ORDER BY id DESC LIMIT 30'),
     actions:all('SELECT a.*,o.actor,d.minutes,d.note,d.automatic FROM actions a LEFT JOIN operators o ON a.id=o.action_id LEFT JOIN action_details d ON a.id=d.id ORDER BY a.id DESC LIMIT 100'),
     events:all('SELECT * FROM events ORDER BY time DESC,rowid DESC LIMIT 500')
       .map(e=>e.status==='scoped_pending'?{...e,status:'pending'}:e),
-    stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users, COUNT(CASE WHEN source='guard' THEN 1 END) guard FROM events WHERE time>=?",cutoff(now(),24))}
+    stats:one("SELECT COUNT(*) total, COUNT(DISTINCT uid) users FROM events WHERE time>=?",cutoff(now(),24))}
 }
 
 async function main(){
   const [cmd='watch',arg]=process.argv.slice(2)
   if(cmd==='watch'){
     run("INSERT OR IGNORE INTO meta VALUES('since',?)",now())
-    const server=env.SF_RISK_SECRET&&startAdmin({secret:env.SF_RISK_SECRET,report,update,targets,decide,warning,keywords:keywordService(labClient(env),db)})
+    const server=env.SF_RISK_SECRET&&startAdmin({secret:env.SF_RISK_SECRET,report,update,decide,warning})
     log('policy',{enabled,threshold,hours,targets:[...targets.keys()]})
     const stop=new AbortController()
     const shutdown=()=>stop.abort()

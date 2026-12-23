@@ -208,12 +208,11 @@
 
 ### 3.17 风控中心
 
-- 渠道额外设置中的 sub2api_trace_enabled 只用于直连 Sub2API 的 HTTP 转发，默认关闭。Guard 为可选组件。报告明确返回 guardEnabled=false 时隐藏 Guard 编辑器，健康状态只检查 Worker；老版本报告缺少该标记时保留原有逻辑。
+- 渠道额外设置中的 sub2api_trace_enabled 只用于直连 Sub2API 的 HTTP 转发，默认关闭。风控中心只读取 Sub2API 原生拦截事件的归属结果，在线状态使用 Worker 心跳。
 
 - `src/features/risk-center` 通过 New API 的 `/api/risk-center` 读写配置。入口限超级管理员，手动封禁和解封复用 `SecureVerificationDialog`。内部服务密钥只保存在后端。
 - 独立封禁管理页 `/suspensions` 与风控中心复用策略与处置组件。到期时间由 worker 持久化和判定，前端只展示。普通用户警告只使用当前会话的布尔状态。
-- Sub2API 原生关键词独立使用 `/api/risk-center/keywords` 和单独的保存确认，不要通过前端传递上游凭据或回写整份审核配置。
-- Guard 规则与封禁策略共用版本号。后台刷新需保留未保存的修改，遇到版本冲突需提示重新加载。用 `bun run test src/features/risk-center` 验证编辑器，联调说明见 [本地风控服务](../deploy/sf-risk/README.md)。
+- 检测规则和词表仅在 Sub2API 管理。New API 只编辑处罚策略。后台刷新需保留未保存的修改，遇到版本冲突需提示重新加载。用 `bun run test src/features/risk-center` 验证编辑器，联调说明见 [本地风控服务](../deploy/sf-risk/README.md)。
 
 ---
 

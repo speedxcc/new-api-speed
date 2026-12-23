@@ -1,7 +1,6 @@
 // Runs inside the worker. Never log HTTP responses or database connection details.
 import pg from 'pg'
 import {session,logout} from '../gateway.mjs'
-import {readPolicy} from '../config.mjs'
 import {readerConfig} from '../reader.mjs'
 import {DatabaseSync} from 'node:sqlite'
 const env=process.env
@@ -37,9 +36,6 @@ async function check(){
     const upstream=await fetchLocal((env.SF_SUB_URL||'http://sub2api:8080')+'/health')
     if(!upstream.ok)throw Error()
     await upstream.body?.cancel()
-  }else if(step==='guard'){
-    const res=await fetchLocal('http://guard:8090/health')
-    if(!res.ok||Number(await res.text())!==readPolicy().version)throw Error()
   }else if(step==='admin'){
     const res=await fetchLocal('http://127.0.0.1:8091/health',{'X-Risk-Secret':env.SF_RISK_SECRET})
     if(!res.ok)throw Error()

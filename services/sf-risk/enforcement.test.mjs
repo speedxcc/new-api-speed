@@ -5,7 +5,7 @@ import {enforcement} from './enforcement.mjs'
 import {validate} from './config.mjs'
 
 const targets=new Map([[15,'riskcase']])
-const defaults={version:1,tiered:true,enabled:true,threshold:3,temporaryAt:2,minutes:1440,hours:24,users:[15],groups:[],phrases:[]}
+const defaults={version:1,tiered:true,enabled:true,threshold:3,temporaryAt:2,minutes:1440,hours:24,users:[15]}
 function setup(t){
   const db=openStore(':memory:')
   t.after(()=>db.close())
@@ -14,7 +14,7 @@ function setup(t){
   let clock=10000
   const advance=seconds=>clock+=seconds
   const calls=[]
-  const strike=trace=>db.run("INSERT INTO events(uid,status,time,trace) VALUES(15,'strike',?,?)",++clock,trace)
+  const strike=trace=>db.run("INSERT INTO events(uid,status,time,trace,source) VALUES(15,'strike',?,?,'native')",++clock,trace)
   const deps={targets,current:()=>p,getUser:async()=>user,db,log:()=>{},reason:e=>e.message,now:()=>clock,manage:async(_,kind)=>{
     calls.push(kind)
     user.status=kind==='enable'?1:2
@@ -86,4 +86,11 @@ test('unknown expiry outcome never replays; manual releases discard progression'
  await service.expire()
  assert.equal(n,1)
  assert.equal(s.holds()[0].stage,'review')
+})
+test('historical non-native strikes cannot trigger a new sanction',async t=>{
+  const s=setup(t)
+  s.deps.db.run("INSERT INTO events(uid,status,time,trace,source) VALUES(15,'strike',?,'old','guard')",s.deps.now())
+  assert.equal(s.progress(15).strikes,0)
+  await assert.rejects(s.action(15,'disable','old',true,1),/no_strike/)
+  assert.equal(s.calls.length,0)
 })

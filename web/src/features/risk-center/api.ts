@@ -27,8 +27,6 @@ export type Policy = {
   enabled: boolean
   hours: number
   threshold: number
-  groups: string[]
-  phrases: string[]
   users: number[]
 }
 export type EventRow = {
@@ -64,8 +62,6 @@ export type Report = {
       threshold: number
     }>
   }
-  guardEnabled?: boolean
-  guardVersion: number
   now: number
   heartbeat: number
   targets: Array<{
@@ -89,16 +85,8 @@ export type Report = {
     front?: string
     model?: string
   }>
-  stats: { total: number; guard: number; users: number }
+  stats: { total: number; users: number }
   events: EventRow[]
-  keywordChanges?: Array<{
-    id: number
-    actor: number
-    time: number
-    previous: number
-    total: number
-    result: string
-  }>
   actions: Array<{
     id: number
     uid: number | null
@@ -120,27 +108,14 @@ export async function report(): Promise<Report> {
   if (!data.success || !data.data) throw new Error('unavailable')
   return data.data
 }
-export type Keywords = {
-  words: string[]
-  revision: string
-  enabled: boolean
-  autoBan: boolean
-  mode: 'keyword_only' | 'keyword_and_api' | 'api_only'
-  allGroups: boolean
-}
-export async function getKeywords(): Promise<Keywords> {
-  const { data } = await api.get<Result<Keywords>>('/api/risk-center/keywords')
-  if (!data.success || !data.data) throw new Error('unavailable')
-  return data.data
-}
 export async function change<T>(
-  op: 'config' | 'preview' | 'action' | 'keywords',
+  op: 'config' | 'action',
   body: unknown,
   proof?: string
 ): Promise<T> {
   const { data } = await api.request<Result<T>>({
     url: `/api/risk-center/${op}`,
-    method: op === 'config' || op === 'keywords' ? 'PUT' : 'POST',
+    method: op === 'config' ? 'PUT' : 'POST',
     data: body,
     headers: {
       'X-Risk-Request': '1',
@@ -152,14 +127,12 @@ export async function change<T>(
   return data.data
 }
 export function draft(p: Policy): Policy {
-  const { version, enabled, hours, threshold, groups, phrases, users } = p
+  const { version, enabled, hours, threshold, users } = p
   return {
     version,
     enabled,
     hours,
     threshold,
-    groups,
-    phrases,
     users,
     tiered: p.tiered ?? false,
     temporaryAt: p.temporaryAt ?? 2,
@@ -168,12 +141,6 @@ export function draft(p: Policy): Policy {
 }
 export function valid(p: Policy) {
   const { temporaryAt = 2, minutes = 1440 } = p
-  const words = p.phrases.map((s) =>
-    s
-      .normalize('NFKC')
-      .toLowerCase()
-      .replaceAll(/[\p{Cf}\p{Z}\s]/gu, '')
-  )
   return (
     Number.isInteger(temporaryAt) &&
     temporaryAt >= 2 &&
@@ -188,31 +155,6 @@ export function valid(p: Policy) {
     Number.isInteger(p.hours) &&
     p.hours >= 1 &&
     p.hours <= 168 &&
-    (!p.enabled || p.users.length > 0) &&
-    words.length <= 100 &&
-    new Set(words).size === words.length &&
-    words.every((s, i) => s.length >= 2 && p.phrases[i].length <= 100)
+    (!p.enabled || p.users.length > 0)
   )
-}
-
-export function parseKeywords(text: string) {
-  const words = text
-    .split('\n')
-    .map((x) => x.trim())
-    .filter(Boolean)
-  const seen = new Set<string>()
-  const invalid = words.some((w) => {
-    const lower = w.toLowerCase()
-    if (
-      seen.has(lower) ||
-      [...w].length > 200 ||
-      w.includes('\0') ||
-      w.includes('\r')
-    ) {
-      return true
-    }
-    seen.add(lower)
-    return false
-  })
-  return { words, invalid: invalid || words.length > 10000 }
 }

@@ -355,9 +355,6 @@ func SetApiRouter(router *gin.Engine) {
 		riskRoute.Use(middleware.RootAuth(), middleware.DisableCache())
 		riskRoute.GET("/report", controller.RiskCenter)
 		riskRoute.PUT("/config", controller.RiskCenter)
-		riskRoute.GET("/keywords", controller.RiskCenter)
-		riskRoute.PUT("/keywords", middleware.CriticalRateLimit(), controller.RiskCenter)
-		riskRoute.POST("/preview", controller.RiskCenter)
 		riskRoute.POST("/action", middleware.CriticalRateLimit(), controller.RiskCenter)
 
 		systemInfoRoute := apiRouter.Group("/system-info")

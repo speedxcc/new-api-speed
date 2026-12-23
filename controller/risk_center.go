@@ -62,9 +62,6 @@ func RiskCenter(c *gin.Context) {
 	var path string
 	var body []byte
 	requestLimit, responseLimit := int64(32768), int64(2<<20)
-	if c.FullPath() == "/api/risk-center/keywords" {
-		requestLimit, responseLimit = 9<<20, 9<<20
-	}
 	if method != http.MethodGet {
 		if c.ContentType() != "application/json" || c.GetHeader("X-Risk-Request") != "1" {
 			c.AbortWithStatus(http.StatusBadRequest)
@@ -80,12 +77,8 @@ func RiskCenter(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/risk-center/report":
 		path = "/report"
-	case "/api/risk-center/keywords":
-		path = "/keywords"
 	case "/api/risk-center/config":
 		path = "/config"
-	case "/api/risk-center/preview":
-		path = "/preview"
 	case "/api/risk-center/action":
 		path = "/action"
 		var input riskDecision
