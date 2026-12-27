@@ -263,7 +263,7 @@ func SendPasswordResetEmail(c *gin.Context) {
 		if storedEmail != "" && storedEmail == email {
 			code := common.GenerateVerificationCode(0)
 			common.RegisterVerificationCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
-			link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, url.QueryEscape(storedEmail), url.QueryEscape(code))
+			link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.PasswordResetBaseURL(), url.QueryEscape(storedEmail), url.QueryEscape(code))
 			lang := user.GetSetting().Language
 			if lang == "" {
 				lang = i18n.StatedLang(c)
