@@ -45,6 +45,92 @@ class ReleaseTests(unittest.TestCase):
                     expected['e2e'] = 'n100-native-v1'
                 self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), expected)
 
+    def test_created_index_retries_tag_and_raw_digest_without_republishing(self):
+        data = self.data.copy()
+        digest = data.pop('index')
+        tag = release.APP + ':' + data['candidate']
+        ref = release.APP + '@' + digest
+        raw = release.json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json',
+                                  'annotations': {release.ANNOTATION: release.json.dumps(data)}})
+        responses = [subprocess.CalledProcessError(1, 'docker', stderr=f'ERROR: {tag}: not found\n'),
+                     'Digest: ' + digest,
+                     subprocess.CalledProcessError(1, 'docker', stderr=f'ERROR: {ref}: not found\n'), raw]
+        with patch.object(subprocess, 'run') as push, \
+                patch.object(subprocess, 'check_output', side_effect=responses) as inspect, \
+                patch.object(release.time, 'sleep') as sleep:
+            release.create_index(data)
+        self.assertEqual(data, self.data)
+        push.assert_called_once()
+        self.assertEqual([c.args[0][4:] for c in inspect.call_args_list],
+                         [[tag], [tag], ['--raw', ref], ['--raw', ref]])
+        self.assertEqual(sleep.call_args_list, [call(2), call(2)])
+
+    def test_new_tag_recovers_from_temporary_registry_failures(self):
+        digest = self.data['index']
+        errors = [subprocess.TimeoutExpired('docker', 15),
+                  subprocess.CalledProcessError(1, 'docker', stderr='net/http: TLS handshake timeout'),
+                  subprocess.CalledProcessError(1, 'docker', stderr='unexpected status: 503 Service Unavailable'),
+                  subprocess.CalledProcessError(1, 'docker', stderr='429 Too Many Requests')]
+        with patch.object(subprocess, 'run') as push, \
+                patch.object(subprocess, 'check_output', side_effect=[*errors, 'Digest: ' + digest]), \
+                patch.object(release.time, 'sleep') as sleep:
+            release.tag(release.APP, digest, 'stable')
+        push.assert_called_once()
+        self.assertEqual(sleep.call_args_list, [call(2), call(4), call(8), call(16)])
+
+    def test_no_approval_when_stable_tag_remains_unreadable(self):
+        source = dict(self.data, ref=release.DEV, candidate='rc-456-1', tools=release.tools_hash())
+        missing = subprocess.CalledProcessError(1, 'docker', stderr='ERROR: ghcr.io/speedxcc/new-api-speed:stable: not found')
+        responses = ['Digest: ' + source['risk']['digest']] * 2 + ['Digest: ' + source['index']] + [missing] * 6
+        with patch.object(release, 'approved_source', return_value=(7, source)), \
+                patch.object(release, 'create_index', side_effect=lambda d: d.update(index=source['index'])), \
+                patch.object(subprocess, 'run') as push, patch.object(subprocess, 'check_output', side_effect=responses), \
+                patch.object(release.time, 'sleep') as sleep, self.assertRaisesRegex(SystemExit, 'stable after 6 attempts'):
+            release.main('promote-pair')
+        self.assertEqual(sleep.call_args_list, [call(2), call(4), call(8), call(16), call(30)])
+        self.assertEqual(push.call_count, 3)
+        self.assertIn(release.APP + ':stable', push.call_args.args[0])
+        for write in push.call_args_list:
+            self.assertNotIn(release.APP + ':auto-approved', write.args[0])
+
+    def test_permanent_failures_and_mismatches_never_retry(self):
+        for message in ['401 Unauthorized', '403 Forbidden', 'denied: manifest unknown',
+                        'insufficient_scope: not found', 'unknown flag: --raw']:
+            error = subprocess.CalledProcessError(1, 'docker', stderr=message)
+            with self.subTest(message=message), patch.object(subprocess, 'run'), \
+                    patch.object(subprocess, 'check_output', side_effect=error) as inspect, \
+                    patch.object(release.time, 'sleep') as sleep, self.assertRaisesRegex(SystemExit, 'not retryable'):
+                release.tag(release.APP, self.data['index'], 'stable')
+            inspect.assert_called_once()
+            sleep.assert_not_called()
+        for output, reason in [('Digest: ' + self.data['app']['digest'], 'Digest changed'), ('bad output', 'No digest')]:
+            with patch.object(subprocess, 'run'), patch.object(subprocess, 'check_output', return_value=output), \
+                    patch.object(release.time, 'sleep') as sleep, self.assertRaisesRegex(SystemExit, reason):
+                release.tag(release.APP, self.data['index'], 'auto-approved')
+            sleep.assert_not_called()
+
+    def test_wrong_release_manifest_blocks_immediately_after_retry(self):
+        data = self.data.copy()
+        digest = data.pop('index')
+        wrong = dict(data, candidate='rc-123-2')
+        raw = release.json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json',
+                                  'annotations': {release.ANNOTATION: release.json.dumps(wrong)}})
+        missing = subprocess.CalledProcessError(1, 'docker', stderr='MANIFEST_UNKNOWN')
+        with patch.object(subprocess, 'run') as push, \
+                patch.object(subprocess, 'check_output', side_effect=['Digest: ' + digest, missing, raw]), \
+                patch.object(release.time, 'sleep') as sleep, self.assertRaisesRegex(SystemExit, 'Index and artifact differ'):
+            release.create_index(data)
+        push.assert_called_once()
+        sleep.assert_called_once_with(2)
+
+    def test_existing_candidate_read_fails_immediately(self):
+        missing = subprocess.CalledProcessError(1, 'docker', stderr='ERROR: existing candidate: not found')
+        with patch.object(subprocess, 'check_output', side_effect=missing) as inspect, \
+                patch.object(release.time, 'sleep') as sleep, self.assertRaises(subprocess.CalledProcessError):
+            release.check_index(self.data)
+        inspect.assert_called_once()
+        sleep.assert_not_called()
+
     def test_plan_across_unreleased_commits_and_deleted_files(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
