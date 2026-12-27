@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/sf-risk/ops'))
@@ -277,7 +278,7 @@ def verify_pr_ci(runs, pr, before):
                 and pr['created_at'] <= r['created_at'] < pr['merged_at']]
     require(eligible, 'Missing pre-merge PR CI')
     run = max(eligible, key=lambda r: (r['created_at'], r['id']))
-    titles = {f'CI PR #{number} {action} main@{before}' for action in ('opened', 'synchronize', 'reopened')}
+    titles = {f'CI PR #{number} {action} main@{before}' for action in ('opened', 'synchronize', 'reopened', 'edited')}
     links = run.get('pull_requests') or []
     require(run['display_title'] in titles and (not links or any(p['number'] == number for p in links)),
             'PR CI must identify the exact PR and tested main base')
@@ -299,25 +300,67 @@ REVIEWED_OPTIONS = {
 
 def review_changes(before, sha):
     require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid release range')
+    issues = []
     if before == PR5_MERGE:
-        review_range(PR4_MERGE, sha)
+        issues.extend(review_range(PR4_MERGE, sha))
     # Check the PR itself too, even if it reverts a change from the failed release.
-    review_range(before, sha)
+    issues.extend(review_range(before, sha))
+    if issues:
+        raise SystemExit('\n'.join(dict.fromkeys(issues)))
+
+
+def regular_files(entries):
+    # An absent side is valid for an addition or deletion, never for a type change.
+    return any(entries) and all(not entry or entry.startswith('100644 blob ') for entry in entries)
+
+
+def option_defaults_only(base, sha):
+    # Compare the complete files except literal option defaults inside InitOptionMap.
+    # Never ignore type declarations, validation, DB access or computed expressions.
+    def without_defaults(rev):
+        source = subprocess.check_output(['git', 'show', rev + ':model/option.go'])
+        start = b'\nfunc InitOptionMap() {\n'
+        if source.count(start) != 1:
+            return None
+        prefix, _, body = source.partition(start)
+        init, end, rest = body.partition(b'\n}\n')
+        if not end:
+            return None
+        init = re.sub(rb'(?m)^\tcommon\.OptionMap\["[A-Za-z][A-Za-z0-9_]*"\] = "[^"\\\r\n]*"\n',
+                      b'', init + b'\n')
+        return prefix, init, rest
+
+    old = without_defaults(base)
+    return old is not None and old == without_defaults(sha)
 
 
 def review_range(base, sha):
     changes = read('git', 'diff', '--name-only', '--no-renames', '-z', base, sha, '--')
     for p in changes.split('\0'):
         if p == 'services/sf-risk/store.mjs':
-            require(read('git', 'rev-parse', sha + ':' + p) == '1f0089444a703c66a48eca6a5f32110509121ffd'
-                    and base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df', 'Review worker migration')
-        if base == PR4_MERGE and p == 'model/option.go':
-            entries = [read('git', 'ls-tree', rev, '--', p) for rev in (base, sha)]
-            if any(entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
-                continue
-        require(not (p.startswith('model/') or 'migration' in p.lower()
-                     or (p.lower().endswith('.sql') and p != 'deploy/sf-risk/events.sql')),
-                f'Review DB migration: {p!r}')
+            if not (base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df'
+                    and read('git', 'ls-tree', sha, '--', p) ==
+                    f'100644 blob 1f0089444a703c66a48eca6a5f32110509121ffd\t{p}'):
+                yield f'Review worker migration: {p!r} (Worker 持久化状态和回退兼容性)'
+            continue
+        if p.lower().endswith('.sql'):
+            reason = '审计视图、权限和部署工具摘要' if p == 'deploy/sf-risk/events.sql' else 'SQL 脚本'
+        elif p.startswith('model/') or 'migration' in p.lower():
+            doc = (p.startswith(('docs/', 'model/')) and p.endswith('.md')) or p.endswith('/README.md')
+            if p.endswith('_test.go') or doc or p == 'model/option.go':
+                entries = [read('git', 'ls-tree', rev, '--', p) for rev in (base, sha)]
+                if regular_files(entries):
+                    if doc or p.endswith('_test.go'):
+                        continue
+                    if base == PR4_MERGE and any(
+                            entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
+                        continue
+                    if all(entries) and option_defaults_only(base, sha):
+                        continue
+            reason = '数据模型或持久化逻辑' if p.startswith('model/') else '迁移路径'
+        else:
+            continue
+        yield f'Review DB migration: {p!r} ({reason}，需核对迁移与回滚方案)'
 
 
 def review_merge(sha, before):
@@ -338,17 +381,37 @@ def review_merge(sha, before):
     review_changes(before, sha)
     runs = api('actions/workflows/ci.yml/runs?event=pull_request&head_sha=' + head + '&per_page=30')
     verify_pr_ci(runs['workflow_runs'], pr, before)
-    dev = current_status(head, DEV_CHECK)
+    return pr['number'], head, *verify_development(head, current_status(head, DEV_CHECK), pr['merged_at'])
+
+
+def verify_development(head, dev, merged_at=None):
     match = re.fullmatch(r'(rc-[1-9][0-9]*-[1-9][0-9]*) · N100 6/6 通过 · (sha256:[0-9a-f]{64})', dev.get('description') or '')
     require(match and dev['state'] == 'success' and dev['creator']['login'] == OWNER
-            and dev['target_url'] == run_url(match[1]) and dev['updated_at'] <= pr['merged_at'],
+            and dev['target_url'] == run_url(match[1]) and (merged_at is None or dev['updated_at'] <= merged_at),
             'Successful pre-merge N100 development E2E required')
     run = api('actions/runs/' + match[1].split('-')[1])
     require(run['head_sha'] == head and run['head_branch'] == 'develop'
             and run['head_repository']['full_name'] == REPO and run['event'] == 'push'
             and run['path'] == '.github/workflows/release-ghcr.yml' and run['conclusion'] == 'success'
             and match[1] == f"rc-{run['id']}-{run['run_attempt']}", 'Unverified development workflow')
-    return pr['number'], head, match[1], match[2]
+    return match[1], match[2]
+
+
+def review_development(head, base):
+    require(re.fullmatch(SHA, head) and re.fullmatch(SHA, base), 'Invalid PR revisions')
+    # An open PR moves to the new commit before the build and N100 finish.
+    for attempt in range(51):
+        status = current_status(head, DEV_CHECK)
+        if status and status.get('state') != 'pending':
+            break
+        require(attempt < 50, 'No N100 result for this commit. Check that develop published a candidate and rerun CI.')
+        if not attempt:
+            print('Waiting for the current development build and N100 6/6', flush=True)
+        time.sleep(30)
+    rc, index = verify_development(head, status)
+    require(api('git/ref/heads/develop')['object']['sha'] == head, 'develop moved')
+    require(api('git/ref/heads/main')['object']['sha'] == base, 'main moved')
+    print('Verified development build and N100 6/6', rc, index)
 
 
 def approved_source(ref, sha):
@@ -392,6 +455,10 @@ def main(command):
     ref, sha = ENV['GITHUB_REF'], ENV['GITHUB_SHA']
     if command == 'review-changes':
         return review_changes(ENV['TARGET'], sha)
+    if command == 'review-development':
+        require(ENV['GITHUB_EVENT_NAME'] == 'pull_request' and ENV['GITHUB_BASE_REF'] == 'main'
+                and ENV['GITHUB_HEAD_REF'] == 'develop', 'Expected a develop to main PR')
+        return review_development(ENV['SOURCE'], ENV['TARGET'])
     if command == 'promote-pair':
         return promote_pair(ref, sha)
     require(ref == DEV and ENV['GITHUB_EVENT_NAME'] == 'push', 'Only develop pushes may build')

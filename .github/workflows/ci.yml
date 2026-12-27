@@ -5,7 +5,7 @@ run-name: "CI PR #${{ github.event.pull_request.number }} ${{ github.event.actio
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -19,19 +19,31 @@ concurrency:
 jobs:
   release-proof:
     name: Verify develop release tree
-    if: github.event.pull_request.head.repo.full_name == 'speedxcc/new-api-speed' && github.head_ref == 'develop' && github.base_ref == 'main'
+    # A skipped required job can count as a pass. Fail wrong sources explicitly.
+    if: github.repository == 'speedxcc/new-api-speed' && github.base_ref == 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
+      statuses: read
     steps:
+      - name: Require same-repository develop
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$GITHUB_HEAD_REF" != develop ]]; then
+            echo "::error::Only speedxcc/new-api-speed develop may release to main."
+            exit 1
+          fi
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           # Include the previous main parent for cumulative migration review.
           fetch-depth: 3
           persist-credentials: false
-      - name: Require the exact proposed tree and parents
+      - name: Verify tree, migrations, development build and N100 acceptance
         env:
+          GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ github.event.pull_request.head.sha }}
           TARGET: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -40,11 +52,11 @@ jobs:
           test "$(git rev-parse HEAD^2)" = "$SOURCE"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$SOURCE^{tree}")"
           python3 -B scripts/ghcr-release.py review-changes
-          echo "The separate N100 status and immutable artifact are required at promotion." >> "$GITHUB_STEP_SUMMARY"
+          python3 -B scripts/ghcr-release.py review-development
 
   backend:
     name: Backend vet, build, and test
-    if: github.event.pull_request.head.repo.full_name != 'speedxcc/new-api-speed' || github.head_ref != 'develop' || github.base_ref != 'main'
+    if: github.repository != 'speedxcc/new-api-speed' || github.base_ref != 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -107,7 +119,7 @@ jobs:
 
   frontend:
     name: Frontend typecheck and test
-    if: github.event.pull_request.head.repo.full_name != 'speedxcc/new-api-speed' || github.head_ref != 'develop' || github.base_ref != 'main'
+    if: github.repository != 'speedxcc/new-api-speed' || github.base_ref != 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

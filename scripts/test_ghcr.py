@@ -2,6 +2,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch, call
@@ -45,7 +46,6 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(release.json.loads((Path(d) / 'candidate.json').read_text()), expected)
 
     def test_plan_across_unreleased_commits_and_deleted_files(self):
-        import subprocess
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             def git(*args):
@@ -164,13 +164,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(before, git.call_args_list[0].args)
             self.assertIn(self.sha, git.call_args_list[0].args)
             self.assertIn(failed, git.call_args_list[-1].args)
-        with patch.object(release, 'read', side_effect=['', path]), \
+        with patch.object(release, 'read', side_effect=['', path, new, old]), \
+                patch.object(release, 'option_defaults_only', return_value=False), \
                 self.assertRaisesRegex(SystemExit, 'Review DB migration'):
             release.review_changes(failed, self.sha)
         for left, right in [(old, new.replace('100644', '120000')), (new, old), ('', new),
                             (old, ''), (old, new.replace('bd3238', 'aaaaaa'))]:
             with self.subTest(left=left, right=right), \
                     patch.object(release, 'read', side_effect=[path, left, right]), \
+                    patch.object(release, 'option_defaults_only', return_value=False), \
                     self.assertRaisesRegex(SystemExit, 'Review DB migration'):
                 release.review_changes(before, failed)
         for other in ['model/user.go', 'schema.SQL', 'scripts/migration.go', 'model/line\nbreak.go']:
@@ -178,6 +180,82 @@ class ReleaseTests(unittest.TestCase):
                     patch.object(release, 'read', side_effect=[path + other + '\0', old, new]), \
                     self.assertRaisesRegex(SystemExit, 'Review DB migration'):
                 release.review_changes(before, failed)
+
+    def test_review_real_git_files_and_mixed_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path.cwd()
+            os.chdir(directory)
+            try:
+                def git(*args):
+                    return subprocess.check_output(['git', *args], text=True).strip()
+
+                def commit():
+                    git('add', '-A')
+                    git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
+                    return git('rev-parse', 'HEAD')
+
+                git('init', '-q')
+                for folder in ('model', 'docs', 'services/sf-risk', 'deploy/sf-risk'):
+                    Path(folder).mkdir(parents=True)
+                option = Path('model/option.go')
+                original = ('package model\ntype Option struct { Key string }\nfunc InitOptionMap() {\n'
+                            '\tcommon.OptionMap["Title"] = "old"\n\tload()\n}\n')
+                option.write_text(original)
+                Path('model/user.go').write_text('package model')
+                base = commit()
+                option.write_text(original.replace('"old"', '"new"\n\tcommon.OptionMap["Origin"] = ""'))
+                test = Path('model/option_migration_test.go')
+                test.write_text('package model')
+                Path('docs/migration.md').write_text('notes')
+                safe = commit()
+                release.review_changes(base, safe)
+                release.review_changes(safe, base)
+                test.unlink()
+                test.symlink_to('user.go')
+                Path('model/user.go').rename('model/user_test.go')
+                option.write_text(original.replace('Key string', 'Key int').replace('"old"', '"changed"'))
+                extra = ['docs/changes.SQL', 'deploy/sf-risk/events.sql', 'services/sf-risk/store.mjs',
+                         'docs/migration.sh']
+                for name in extra:
+                    Path(name).write_text('changed')
+                with self.assertRaises(SystemExit) as blocked:
+                    release.review_changes(safe, commit())
+                for path in extra + [str(test), str(option), 'model/user.go']:
+                    self.assertIn(path, str(blocked.exception))
+                for change in (original.replace('"old"', 'db.Exec("sql")'),
+                               original.replace('load()', 'load()\n\tdb.AutoMigrate()')):
+                    option.write_text(change)
+                    with self.assertRaisesRegex(SystemExit, 'model/option.go'):
+                        release.review_changes(safe, commit())
+            finally:
+                os.chdir(previous)
+
+    def test_pr_waits_for_current_n100_and_checks_build_before_merge(self):
+        base, rc = '7' * 40, 'rc-123-1'
+        dev = dict(state='success', creator=dict(login='speedxcc'), target_url=release.run_url(rc),
+                   description=f"{rc} · N100 6/6 通过 · {self.data['index']}")
+        run = dict(id=123, run_attempt=1, head_sha=self.sha, head_branch='develop', event='push',
+                   path='.github/workflows/release-ghcr.yml', conclusion='success',
+                   head_repository=dict(full_name=release.REPO))
+        develop = {'object': {'sha': self.sha}}
+        main = {'object': {'sha': base}}
+
+        def check():
+            with patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='main',
+                            GITHUB_HEAD_REF='develop', TARGET=base, SOURCE=self.sha), \
+                    patch.object(release, 'current_status', side_effect=[{}, {'state': 'pending'}, dev]), \
+                    patch.object(release, 'api', side_effect=[run, develop, main]), patch.object(release.time, 'sleep'):
+                release.main('review-development')
+
+        check()
+        for obj, change in [(dev, dict(state='failure')), (dev, dict(creator={'login': 'other'})),
+                            (run, dict(head_sha=base)), (run, dict(conclusion='failure')), (run, dict(run_attempt=2)),
+                            (develop, dict(object={'sha': base})), (main, dict(object={'sha': self.sha}))]:
+            with patch.dict(obj, change), self.assertRaises(SystemExit):
+                check()
+        with patch.object(release, 'current_status', return_value={}), patch.object(release.time, 'sleep'), \
+                self.assertRaisesRegex(SystemExit, 'No N100 result'):
+            release.review_development(self.sha, base)
 
     def test_scope(self):
         for path, scope in [('web/src/a.ts', {'frontend'}), ('service/user.go', {'backend'}),

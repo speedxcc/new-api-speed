@@ -9,8 +9,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: ghcr-pair-${{ github.ref }}
-  cancel-in-progress: true
+  # Only develop supersedes older builds. Production queues at the job below.
+  group: ghcr-pair-${{ github.ref == 'refs/heads/develop' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/develop' }}
 
 jobs:
   plan:
@@ -170,7 +171,7 @@ jobs:
     environment: production
     concurrency:
       group: speedfaster-ghcr-production
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
