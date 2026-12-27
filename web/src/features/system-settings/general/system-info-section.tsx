@@ -46,9 +46,25 @@ import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { isValidTaskPublicAddress } from './task-public-address'
 
+function isValidFrontendAddress(value: string): boolean {
+  if (value === '') return true
+  if (!/^https:\/\/[^/?#@%\s\\]+\/?$/i.test(value)) return false
+  try {
+    const url = new URL(value)
+    return (
+      !value.replace(/\/$/, '').endsWith(':') &&
+      url.port !== '0' &&
+      (z.regexes.hostname.test(url.hostname) || url.hostname.startsWith('['))
+    )
+  } catch {
+    return false
+  }
+}
+
 const _systemInfoSchema = z.object({
   SystemName: z.string().min(1),
   ServerAddress: z.string().optional(),
+  FrontendAddress: z.string(),
   TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
@@ -81,6 +97,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const normalizedDefaults: SystemInfoFormValues = {
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
+    FrontendAddress: normalizeValue(defaultValues.FrontendAddress),
     TaskPublicAddress: normalizeValue(defaultValues.TaskPublicAddress),
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
@@ -100,6 +117,12 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       error: () => t('System name is required'),
     }),
     ServerAddress: z.string().optional(),
+    FrontendAddress: z.string().refine(isValidFrontendAddress, {
+      error: () =>
+        t(
+          'Enter an HTTPS site address without credentials, paths, query parameters, or fragments'
+        ),
+    }),
     TaskPublicAddress: z.string().refine(isValidTaskPublicAddress, {
       error: () =>
         t(
@@ -130,7 +153,11 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       onSubmit: async (_data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
           let v = normalizeValue(value)
-          if (key === 'ServerAddress' || key === 'TaskPublicAddress') {
+          if (
+            key === 'ServerAddress' ||
+            key === 'FrontendAddress' ||
+            key === 'TaskPublicAddress'
+          ) {
             v = v.replace(/\/+$/, '')
           }
           await updateOption.mutateAsync({
@@ -185,6 +212,25 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     <FormDescription>
                       {t(
                         'The public URL of your server, used for OAuth callbacks, webhooks, and other external integrations'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='FrontendAddress'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Frontend Address')}</FormLabel>
+                    <FormControl>
+                      <Input placeholder='https://www.example.com' {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'HTTPS site address for password reset links. Leave empty to use the Server Address.'
                       )}
                     </FormDescription>
                     <FormMessage />

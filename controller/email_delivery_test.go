@@ -254,11 +254,28 @@ func TestEmailKeyStatusIsDerivedAndReadOnly(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "read-only")
 }
 
+func TestFrontendAddressRejectsInvalidResetDestinations(t *testing.T) {
+	const original = "https://www.example.com"
+	configureEmailDelivery(t, map[string]string{"FrontendAddress": original})
+	for _, value := range []string{
+		"http://www.example.com", "//www.example.com", "https://", "https://*.example.com",
+		"https://user@www.example.com", "https://www.example.com/reset",
+		"https://www.example.com?x=1", "https://www.example.com#section",
+		"https://www.example.com:65536", "https://www.example.com:0", "https://[www.example.com]",
+	} {
+		t.Run(value, func(t *testing.T) {
+			err := model.UpdateOption("FrontendAddress", value)
+			require.Error(t, err)
+			assert.Equal(t, original, common.OptionMap["FrontendAddress"])
+		})
+	}
+}
+
 func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Option{}))
 	previousDB, previousRedis, previousServerAddress, previousValidMinutes := model.DB, common.RedisEnabled, system_setting.ServerAddress, common.VerificationValidMinutes
 	model.DB, common.RedisEnabled, system_setting.ServerAddress = db, false, "https://gateway.example"
 	t.Cleanup(func() {
@@ -318,7 +335,8 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"email-1"}`)), Header: make(http.Header)}, nil
 	})
 
-	tokenRe := regexp.MustCompile(`https://gateway\.example/user/reset\?email=([^&'"<\s]+)&token=([0-9a-f]+)`)
+	require.NoError(t, model.UpdateOption("FrontendAddress", "https://www.example.com/"))
+	tokenRe := regexp.MustCompile(`https://www\.example\.com/user/reset\?email=([^&'"<\s]+)&token=([0-9a-f]+)`)
 
 	// 1. Accent look-alike address does not match victim and sends no mail.
 	resp := httptest.NewRecorder()
@@ -333,10 +351,15 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	resp = httptest.NewRecorder()
 	ctx, _ = gin.CreateTestContext(resp)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("VICTIM+TAG@EXAMPLE.COM"), nil)
+	ctx.Request.Host = "untrusted.example"
+	ctx.Request.Header.Set("X-Forwarded-Host", "untrusted.example")
 	SendPasswordResetEmail(ctx)
 	require.Equal(t, http.StatusOK, resp.Code)
 	require.Len(t, delivered, 1)
 	assert.Equal(t, []string{victim.Email}, delivered[0].To)
+	assert.Equal(t, "https://gateway.example", system_setting.ServerAddress)
+	assert.False(t, strings.Contains(delivered[0].HTML, "gateway.example"), "reset links must not use the API host")
+	assert.False(t, strings.Contains(delivered[0].HTML, "untrusted.example"), "request headers must not affect reset links")
 	matches := tokenRe.FindStringSubmatch(delivered[0].HTML)
 	require.Len(t, matches, 3)
 	assert.Equal(t, url.QueryEscape("victim+tag@example.com"), matches[1])
@@ -377,13 +400,16 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	assert.Contains(t, resp.Body.String(), `"success":false`)
 
 	// 6. Failed delivery revokes the generated token so no undelivered code remains active.
+	// Clearing the override restores the original API address.
+	require.NoError(t, model.UpdateOption("FrontendAddress", ""))
 	failDelivery = true
 	resp = httptest.NewRecorder()
 	ctx, _ = gin.CreateTestContext(resp)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("victim+tag@example.com"), nil)
 	SendPasswordResetEmail(ctx)
 	require.Len(t, delivered, 2)
-	failedMatches := tokenRe.FindStringSubmatch(delivered[1].HTML)
+	fallbackRe := regexp.MustCompile(`https://gateway\.example/user/reset\?email=([^&'"<\s]+)&token=([0-9a-f]+)`)
+	failedMatches := fallbackRe.FindStringSubmatch(delivered[1].HTML)
 	require.Len(t, failedMatches, 3)
 	assert.False(t, common.VerifyCodeWithKey("victim+tag@example.com", failedMatches[2], common.PasswordResetPurpose))
 
