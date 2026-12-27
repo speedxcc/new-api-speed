@@ -175,8 +175,48 @@ def smoke(data):
         subprocess.run(['docker', 'network', 'rm', name], check=True)
 
 
-def inspect_digest(ref):
-    info = read('docker', 'buildx', 'imagetools', 'inspect', ref)
+def registry_error(stderr):
+    # Buildx may report a missing manifest immediately after a successful push.
+    error = stderr.lower()
+    if re.search(r'\b(unauthorized|denied|forbidden|unauthenticated)\b|(?:^|\s)(401|403)\b', error):
+        return 'access denied', False
+    if 'failed to authorize' in error or 'insufficient_scope' in error:
+        return 'authorization failed', False
+    if re.search(r': not found\s*$|\bmanifest[ _]unknown\b|\b404 not found\b', error):
+        return 'manifest not visible', True
+    if re.search(r'(?:^|\s)(429|500|502|503|504)\b|too many requests', error):
+        return 'registry temporarily unavailable', True
+    if re.search(r'timeout|timed out|deadline exceeded|connection reset by peer|unexpected eof', error):
+        return 'network error', True
+    return 'unrecognized buildx error', False
+
+
+def inspect_registry(ref, *, raw=False, just_written=False):
+    args = ['docker', 'buildx', 'imagetools', 'inspect']
+    if raw:
+        args.append('--raw')
+    args.append(ref)
+    if not just_written:
+        return read(*args)
+
+    # Retry only the read. Parsing, digest comparisons and all writes stay outside this loop.
+    for attempt, delay in enumerate((2, 4, 8, 16, 30, 0), start=1):
+        try:
+            return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=15).strip()
+        except subprocess.TimeoutExpired:
+            reason = 'inspect timed out'
+        except subprocess.CalledProcessError as error:
+            reason, retryable = registry_error(error.stderr or '')
+            if not retryable:
+                raise SystemExit(f'GHCR inspect failed for {ref} ({reason}, not retryable)') from error
+        if not delay:
+            raise SystemExit(f'GHCR inspect failed for {ref} after {attempt} attempts ({reason})')
+        print(f'GHCR inspect {ref} attempt {attempt}: {reason}, retrying in {delay}s', flush=True)
+        time.sleep(delay)
+
+
+def inspect_digest(ref, *, just_written=False):
+    info = inspect_registry(ref, just_written=just_written)
     match = re.search(r'^Digest:\s+(sha256:[0-9a-f]{64})\s*$', info, re.M)
     require(match, 'No digest for ' + ref)
     return match[1]
@@ -188,11 +228,11 @@ def tag(image, digest, *aliases):
         args.extend(['-t', image + ':' + alias])
     subprocess.run(args + [image + '@' + digest], check=True)
     for alias in aliases:
-        require(inspect_digest(image + ':' + alias) == digest, 'Digest changed for ' + alias)
+        require(inspect_digest(image + ':' + alias, just_written=True) == digest, 'Digest changed for ' + alias)
 
 
-def check_index(data):
-    raw = read('docker', 'buildx', 'imagetools', 'inspect', '--raw', APP + '@' + data['index'])
+def check_index(data, *, just_written=False):
+    raw = inspect_registry(APP + '@' + data['index'], raw=True, just_written=just_written)
     manifest = decode_index(raw, data['ref'], data['sha'])
     require(manifest == {k: v for k, v in data.items() if k != 'index'}, 'Index and artifact differ')
 
@@ -202,8 +242,8 @@ def create_index(data):
     annotation = 'index:' + ANNOTATION + '=' + json.dumps(data, separators=(',', ':'), sort_keys=True)
     subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--annotation', annotation,
                     '-t', ref, APP + '@' + data['app']['digest']], check=True)
-    data['index'] = inspect_digest(ref)
-    check_index(data)
+    data['index'] = inspect_digest(ref, just_written=True)
+    check_index(data, just_written=True)
 
 
 def summary(data, title):
