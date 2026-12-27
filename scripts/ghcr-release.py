@@ -285,6 +285,41 @@ def verify_pr_ci(runs, pr, before):
             and run['updated_at'] <= pr['merged_at'], 'Successful pre-merge PR CI required')
 
 
+# PR #5 failed before promotion. Review the cumulative diff from the last
+# deployed tree without changing the actual Git parent in the manifest.
+PR5_MERGE = 'e2ad09dac8ea805d7e3dea6b4cbf41f434d4bd55'
+PR4_MERGE = '778ef1e9b77a0db1c82bdce360d979f983fee806'
+
+# Exact regular-file transitions only. FrontendAddress adds a default and
+# validation to the existing options map. A different edit needs a fresh review.
+REVIEWED_OPTIONS = {
+    ('5673de20698697ce9b930eefd7bfa514fd515bb8', 'bd323803e4a64b43742dec866f3d85f8804f8811'),
+}
+
+
+def review_changes(before, sha):
+    require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid release range')
+    if before == PR5_MERGE:
+        review_range(PR4_MERGE, sha)
+    # Check the PR itself too, even if it reverts a change from the failed release.
+    review_range(before, sha)
+
+
+def review_range(base, sha):
+    changes = read('git', 'diff', '--name-only', '--no-renames', '-z', base, sha, '--')
+    for p in changes.split('\0'):
+        if p == 'services/sf-risk/store.mjs':
+            require(read('git', 'rev-parse', sha + ':' + p) == '1f0089444a703c66a48eca6a5f32110509121ffd'
+                    and base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df', 'Review worker migration')
+        if base == PR4_MERGE and p == 'model/option.go':
+            entries = [read('git', 'ls-tree', rev, '--', p) for rev in (base, sha)]
+            if any(entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
+                continue
+        require(not (p.startswith('model/') or 'migration' in p.lower()
+                     or (p.lower().endswith('.sql') and p != 'deploy/sf-risk/events.sql')),
+                f'Review DB migration: {p!r}')
+
+
 def review_merge(sha, before):
     require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid merge')
     require(api('git/ref/heads/main')['object']['sha'] == sha, 'main moved')
@@ -300,14 +335,7 @@ def review_merge(sha, before):
     require(read('git', 'show', '-s', '--format=%P', sha).split() == [before, head]
             and read('git', 'rev-parse', sha + '^{tree}') == read('git', 'rev-parse', head + '^{tree}'),
             'Use Create a merge commit with the tested tree')
-    # Schema changes and deployment migrations need a separate, operator-reviewed plan.
-    changes = read('git', 'diff', '--name-only', '--no-renames', before, sha, '--').splitlines()
-    for p in changes:
-        if p == 'services/sf-risk/store.mjs':
-            require(read('git', 'rev-parse', sha + ':' + p) == '1f0089444a703c66a48eca6a5f32110509121ffd'
-                    and before == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df', 'Review worker migration')
-        require(not (p.startswith('model/') or 'migration' in p.lower()
-                     or (p.endswith('.sql') and p != 'deploy/sf-risk/events.sql')), 'Review DB migration')
+    review_changes(before, sha)
     runs = api('actions/workflows/ci.yml/runs?event=pull_request&head_sha=' + head + '&per_page=30')
     verify_pr_ci(runs['workflow_runs'], pr, before)
     dev = current_status(head, DEV_CHECK)
@@ -362,6 +390,8 @@ def promote_pair(ref, sha):
 def main(command):
     require(ENV['GITHUB_REPOSITORY'] == REPO, 'Wrong repository')
     ref, sha = ENV['GITHUB_REF'], ENV['GITHUB_SHA']
+    if command == 'review-changes':
+        return review_changes(ENV['TARGET'], sha)
     if command == 'promote-pair':
         return promote_pair(ref, sha)
     require(ref == DEV and ENV['GITHUB_EVENT_NAME'] == 'push', 'Only develop pushes may build')

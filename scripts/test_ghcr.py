@@ -152,6 +152,33 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check(changes='model/user.go')
 
+    def test_pr_and_promotion_review_only_the_exact_config_transition(self):
+        before = '778ef1e9b77a0db1c82bdce360d979f983fee806'
+        failed = 'e2ad09dac8ea805d7e3dea6b4cbf41f434d4bd55'
+        old = '100644 blob 5673de20698697ce9b930eefd7bfa514fd515bb8\tmodel/option.go'
+        new = '100644 blob bd323803e4a64b43742dec866f3d85f8804f8811\tmodel/option.go'
+        path = 'model/option.go\0'
+        with patch.dict(os.environ, TARGET=failed, GITHUB_EVENT_NAME='pull_request'), \
+                patch.object(release, 'read', side_effect=[path, old, new, 'scripts/ghcr-release.py\0']) as git:
+            release.main('review-changes')
+            self.assertIn(before, git.call_args_list[0].args)
+            self.assertIn(self.sha, git.call_args_list[0].args)
+            self.assertIn(failed, git.call_args_list[-1].args)
+        with patch.object(release, 'read', side_effect=['', path]), \
+                self.assertRaisesRegex(SystemExit, 'Review DB migration'):
+            release.review_changes(failed, self.sha)
+        for left, right in [(old, new.replace('100644', '120000')), (new, old), ('', new),
+                            (old, ''), (old, new.replace('bd3238', 'aaaaaa'))]:
+            with self.subTest(left=left, right=right), \
+                    patch.object(release, 'read', side_effect=[path, left, right]), \
+                    self.assertRaisesRegex(SystemExit, 'Review DB migration'):
+                release.review_changes(before, failed)
+        for other in ['model/user.go', 'schema.SQL', 'scripts/migration.go', 'model/line\nbreak.go']:
+            with self.subTest(other=other), \
+                    patch.object(release, 'read', side_effect=[path + other + '\0', old, new]), \
+                    self.assertRaisesRegex(SystemExit, 'Review DB migration'):
+                release.review_changes(before, failed)
+
     def test_scope(self):
         for path, scope in [('web/src/a.ts', {'frontend'}), ('service/user.go', {'backend'}),
                             ('services/sf-risk/store.mjs', {'worker'}), ('README.md', set()),

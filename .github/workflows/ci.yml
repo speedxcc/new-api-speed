@@ -27,7 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          fetch-depth: 2
+          # Include the previous main parent for cumulative migration review.
+          fetch-depth: 3
           persist-credentials: false
       - name: Require the exact proposed tree and parents
         env:
@@ -38,6 +39,7 @@ jobs:
           test "$(git rev-parse HEAD^1)" = "$TARGET"
           test "$(git rev-parse HEAD^2)" = "$SOURCE"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$SOURCE^{tree}")"
+          python3 -B scripts/ghcr-release.py review-changes
           echo "The separate N100 status and immutable artifact are required at promotion." >> "$GITHUB_STEP_SUMMARY"
 
   backend:
