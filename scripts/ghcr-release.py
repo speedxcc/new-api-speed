@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/sf-risk/ops'))
@@ -338,15 +339,43 @@ REVIEWED_OPTIONS = {
 }
 
 
-def review_changes(before, sha):
+def review_changes(before, sha, *, source=None):
     require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid release range')
+    # GitHub's test merge and the owner's merge have different SHAs. Both
+    # must have exactly the authorized parents and the tested develop tree.
+    if source is not None:
+        require(re.fullmatch(SHA, source), 'Invalid develop revision')
+        require(read('git', 'show', '-s', '--format=%P', sha).split() == [before, source]
+                and read('git', 'rev-parse', sha + '^{tree}') == read('git', 'rev-parse', source + '^{tree}'),
+                'Use Create a merge commit with the tested tree')
     issues = []
     if before == PR5_MERGE:
         issues.extend(review_range(PR4_MERGE, sha))
     # Check the PR itself too, even if it reverts a change from the failed release.
     issues.extend(review_range(before, sha))
-    if issues:
-        raise SystemExit('\n'.join(dict.fromkeys(issues)))
+    if not issues:
+        return
+
+    issues = list(dict.fromkeys(issues))
+    counts = Counter(kind for kind, _ in issues)
+    messages = [message for _, message in issues]
+    # Never apply a single-release override to the historical cumulative review.
+    if set(counts) == {'model'} and source and before != PR5_MERGE:
+        expected = f'{before}:{source}'
+        if ENV.get('MODEL_REVIEW_OVERRIDE') == expected:
+            print(f'MODEL_REVIEW_OVERRIDE matched {expected} ({len(issues)} files)')
+            print('\n'.join(messages))
+            return
+        messages.extend([
+            '确认数据库迁移和回滚方案后，将以下值填入仓库 Actions 变量 MODEL_REVIEW_OVERRIDE。',
+            '重新运行失败的检查，保留该变量至生产晋级完成。',
+            expected,
+        ])
+    elif source:
+        messages.append('包含必须单独审核的变更，不能用 Model 授权放行。')
+    summary = (f"Model 变更 {counts['model']}，SQL 脚本 {counts['sql']}，显式迁移 {counts['migration']}，"
+               f"Worker 持久化 {counts['worker']}，其他受保护变更 {counts['other']}")
+    raise SystemExit('\n'.join([summary, *messages]))
 
 
 def regular_files(entries):
@@ -381,26 +410,31 @@ def review_range(base, sha):
             if not (base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df'
                     and read('git', 'ls-tree', sha, '--', p) ==
                     f'100644 blob 1f0089444a703c66a48eca6a5f32110509121ffd\t{p}'):
-                yield f'Review worker migration: {p!r} (Worker 持久化状态和回退兼容性)'
+                yield 'worker', f'Review worker migration: {p!r} (Worker 持久化状态和回退兼容性)'
             continue
         if p.lower().endswith('.sql'):
+            kind = 'sql'
             reason = '审计视图、权限和部署工具摘要' if p == 'deploy/sf-risk/events.sql' else 'SQL 脚本'
         elif p.startswith('model/') or 'migration' in p.lower():
+            kind = 'migration' if 'migrat' in p.lower() else 'other'
             doc = (p.startswith(('docs/', 'model/')) and p.endswith('.md')) or p.endswith('/README.md')
-            if p.endswith('_test.go') or doc or p == 'model/option.go':
-                entries = [read('git', 'ls-tree', rev, '--', p) for rev in (base, sha)]
+            if p.endswith('.go') or doc:
+                entries = [read('git', '--literal-pathspecs', 'ls-tree', rev, '--', p) for rev in (base, sha)]
                 if regular_files(entries):
                     if doc or p.endswith('_test.go'):
                         continue
-                    if base == PR4_MERGE and any(
-                            entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
-                        continue
-                    if all(entries) and option_defaults_only(base, sha):
-                        continue
+                    if p == 'model/option.go':
+                        if base == PR4_MERGE and any(
+                                entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
+                            continue
+                        if all(entries) and option_defaults_only(base, sha):
+                            continue
+                    if entries[1] and kind != 'migration' and p.startswith('model/'):
+                        kind = 'model'
             reason = '数据模型或持久化逻辑' if p.startswith('model/') else '迁移路径'
         else:
             continue
-        yield f'Review DB migration: {p!r} ({reason}，需核对迁移与回滚方案)'
+        yield kind, f'Review DB migration: {p!r} ({reason}，需核对迁移与回滚方案)'
 
 
 def review_merge(sha, before):
@@ -415,10 +449,7 @@ def review_merge(sha, before):
             and pr['head']['repo']['full_name'] == pr['base']['repo']['full_name'] == REPO
             and pr['head']['ref'] == 'develop' and pr['base']['ref'] == 'main'
             and re.fullmatch(SHA, head), 'Owner merge of develop into main required')
-    require(read('git', 'show', '-s', '--format=%P', sha).split() == [before, head]
-            and read('git', 'rev-parse', sha + '^{tree}') == read('git', 'rev-parse', head + '^{tree}'),
-            'Use Create a merge commit with the tested tree')
-    review_changes(before, sha)
+    review_changes(before, sha, source=head)
     runs = api('actions/workflows/ci.yml/runs?event=pull_request&head_sha=' + head + '&per_page=30')
     verify_pr_ci(runs['workflow_runs'], pr, before)
     return pr['number'], head, *verify_development(head, current_status(head, DEV_CHECK), pr['merged_at'])
@@ -493,11 +524,11 @@ def promote_pair(ref, sha):
 def main(command):
     require(ENV['GITHUB_REPOSITORY'] == REPO, 'Wrong repository')
     ref, sha = ENV['GITHUB_REF'], ENV['GITHUB_SHA']
-    if command == 'review-changes':
-        return review_changes(ENV['TARGET'], sha)
-    if command == 'review-development':
+    if command in ('review-changes', 'review-development'):
         require(ENV['GITHUB_EVENT_NAME'] == 'pull_request' and ENV['GITHUB_BASE_REF'] == 'main'
                 and ENV['GITHUB_HEAD_REF'] == 'develop', 'Expected a develop to main PR')
+        if command == 'review-changes':
+            return review_changes(ENV['TARGET'], sha, source=ENV['SOURCE'])
         return review_development(ENV['SOURCE'], ENV['TARGET'])
     if command == 'promote-pair':
         return promote_pair(ref, sha)
