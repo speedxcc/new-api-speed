@@ -21,6 +21,7 @@ class ReleaseTests(unittest.TestCase):
                          app=dict(revision=self.sha, digest='sha256:' + '2' * 64),
                          risk=dict(revision=self.sha, digest='sha256:' + '3' * 64))
         self.env = dict(GITHUB_REPOSITORY=release.REPO, GITHUB_REF=release.MAIN, GITHUB_SHA=self.sha,
+                        MODEL_REVIEW_OVERRIDE='',
                         GITHUB_ACTOR='speedxcc', GITHUB_TRIGGERING_ACTOR='speedxcc',
                         GITHUB_EVENT_NAME='push', BEFORE='7'*40, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
                         RUN_ID='123', ATTEMPT='1', CONFIRMATION='APPROVE ' + self.sha,
@@ -205,9 +206,10 @@ class ReleaseTests(unittest.TestCase):
                    creator=dict(login='speedxcc'), target_url=release.run_url('rc-32-1'), updated_at=ci['updated_at'])
 
         def check(tree='same', changes='web/foo'):
+            entry = '100644 blob ' + 'a' * 40 + '\tmodel/user.go'
             with patch.object(release, 'api', side_effect=[{'object': {'sha': self.sha}}, [pr], pr,
                                                           {'workflow_runs': [ci]}, [dev], run]), \
-                    patch.object(release, 'read', side_effect=[base+' '+head, tree, 'same', changes]):
+                    patch.object(release, 'read', side_effect=[base+' '+head, tree, 'same', changes, '', entry]):
                 return release.review_merge(self.sha, base)
         self.assertEqual(check(), (2, head, 'rc-32-1', self.data['index']))
         with patch.dict(ci, pull_requests=[]):
@@ -235,8 +237,17 @@ class ReleaseTests(unittest.TestCase):
                 check()
         with self.assertRaises(SystemExit):
             check(tree='conflict')
-        with self.assertRaises(SystemExit):
-            check(changes='model/user.go')
+        for value in ('', base + ':' + self.sha, head + ':' + base):
+            with patch.dict(os.environ, MODEL_REVIEW_OVERRIDE=value), self.assertRaisesRegex(SystemExit, 'model/user.go'):
+                check(changes='model/user.go')
+        with patch.dict(os.environ, MODEL_REVIEW_OVERRIDE=base + ':' + head):
+            self.assertEqual(check(changes='model/user.go'), (2, head, 'rc-32-1', self.data['index']))
+            for obj, key, bad in [(pr['merged_by'], 'login', 'other'), (ci, 'conclusion', 'failure'),
+                                  (dev, 'state', 'failure'), (run, 'head_sha', base)]:
+                with patch.dict(obj, {key: bad}), self.assertRaises(SystemExit):
+                    check(changes='model/user.go')
+            with self.assertRaisesRegex(SystemExit, 'tested tree'):
+                check(tree='conflict', changes='model/user.go')
 
     def test_pr_and_promotion_review_only_the_exact_config_transition(self):
         before = '778ef1e9b77a0db1c82bdce360d979f983fee806'
@@ -244,12 +255,20 @@ class ReleaseTests(unittest.TestCase):
         old = '100644 blob 5673de20698697ce9b930eefd7bfa514fd515bb8\tmodel/option.go'
         new = '100644 blob bd323803e4a64b43742dec866f3d85f8804f8811\tmodel/option.go'
         path = 'model/option.go\0'
-        with patch.dict(os.environ, TARGET=failed, GITHUB_EVENT_NAME='pull_request'), \
-                patch.object(release, 'read', side_effect=[path, old, new, 'scripts/ghcr-release.py\0']) as git:
+        head = '6' * 40
+        parents = [failed + ' ' + head, 'same', 'same']
+        with patch.dict(os.environ, TARGET=failed, SOURCE=head, GITHUB_EVENT_NAME='pull_request',
+                        GITHUB_BASE_REF='main', GITHUB_HEAD_REF='develop'), \
+                patch.object(release, 'read', side_effect=parents + [path, old, new, 'scripts/ghcr-release.py\0']) as git:
             release.main('review-changes')
-            self.assertIn(before, git.call_args_list[0].args)
-            self.assertIn(self.sha, git.call_args_list[0].args)
+            self.assertIn(before, git.call_args_list[3].args)
+            self.assertIn(self.sha, git.call_args_list[3].args)
             self.assertIn(failed, git.call_args_list[-1].args)
+        with patch.dict(os.environ, MODEL_REVIEW_OVERRIDE=failed + ':' + head), \
+                patch.object(release, 'read', side_effect=parents + [path, new, old, '']), \
+                patch.object(release, 'option_defaults_only', return_value=False), \
+                self.assertRaisesRegex(SystemExit, 'Review DB migration'):
+            release.review_changes(failed, self.sha, source=head)
         with patch.object(release, 'read', side_effect=['', path, new, old]), \
                 patch.object(release, 'option_defaults_only', return_value=False), \
                 self.assertRaisesRegex(SystemExit, 'Review DB migration'):
@@ -263,9 +282,29 @@ class ReleaseTests(unittest.TestCase):
                 release.review_changes(before, failed)
         for other in ['model/user.go', 'schema.SQL', 'scripts/migration.go', 'model/line\nbreak.go']:
             with self.subTest(other=other), \
-                    patch.object(release, 'read', side_effect=[path + other + '\0', old, new]), \
+                    patch.object(release, 'read', side_effect=[path + other + '\0', old, new, '', new]), \
                     self.assertRaisesRegex(SystemExit, 'Review DB migration'):
                 release.review_changes(before, failed)
+
+    def test_model_override_rejects_protected_changes_even_in_isolation(self):
+        base, head = '7' * 40, '6' * 40
+        parents = [base + ' ' + head, 'tree', 'tree']
+        regular = '100644 blob ' + 'a' * 40
+        link = '120000 blob ' + 'b' * 40
+        for path, old, new in [
+                ('model/user.go', regular, ''), ('model/user.go', regular, link),
+                ('model/user.go', link, regular), ('model/extra.go', '', link),
+                ('model/migration.go', '', regular), ('model/migrate.go', regular, regular),
+                ('model/changes.SQL', '', regular), ('scripts/migration.go', '', regular),
+                ('services/sf-risk/store.mjs', regular, regular)]:
+            entries = [f'{entry}\t{path}' if entry else '' for entry in (old, new)]
+            with self.subTest(path=path, old=old, new=new), \
+                    patch.dict(os.environ, MODEL_REVIEW_OVERRIDE=base + ':' + head), \
+                    patch.object(release, 'read', side_effect=parents + [path + '\0', *entries]), \
+                    self.assertRaises(SystemExit) as denied:
+                release.review_changes(base, self.sha, source=head)
+            self.assertIn(path, str(denied.exception))
+            self.assertNotIn('MODEL_REVIEW_OVERRIDE', str(denied.exception))
 
     def test_review_real_git_files_and_mixed_changes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -296,18 +335,54 @@ class ReleaseTests(unittest.TestCase):
                 safe = commit()
                 release.review_changes(base, safe)
                 release.review_changes(safe, base)
+
+                def review_pr(source, override, target=safe, tree=None):
+                    merge = git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                                'commit-tree', (tree or source) + '^{tree}', '-p', target, '-p', source,
+                                '-m', 'test merge')
+                    with patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='main',
+                                    GITHUB_HEAD_REF='develop', TARGET=target, SOURCE=source, GITHUB_SHA=merge,
+                                    MODEL_REVIEW_OVERRIDE=override):
+                        release.main('review-changes')
+
+                Path('model/user.go').write_text('package model\ntype User struct { ID int }')
+                Path('model/quota.go').write_text('package model')
+                source = commit()
+                expected = safe + ':' + source
+                for value in ('', 'true', '*', safe + ':*', expected[:-1], expected + '\n',
+                              source + ':' + safe, base + ':' + source, safe + ':' + base):
+                    with self.subTest(value=value), self.assertRaises(SystemExit) as denied:
+                        review_pr(source, value)
+                    self.assertIn(expected, str(denied.exception))
+                    self.assertIn('model/user.go', str(denied.exception))
+                    self.assertIn('model/quota.go', str(denied.exception))
+                review_pr(source, expected)
+                with self.assertRaisesRegex(SystemExit, 'tested tree'):
+                    review_pr(source, expected, tree=safe)
+                with self.assertRaisesRegex(SystemExit, 'MODEL_REVIEW_OVERRIDE'):
+                    review_pr(source, expected, target=base)
+                Path('docs/note.md').write_text('new head')
+                with self.assertRaisesRegex(SystemExit, 'MODEL_REVIEW_OVERRIDE'):
+                    review_pr(commit(), expected)
+
                 test.unlink()
                 test.symlink_to('user.go')
                 Path('model/user.go').rename('model/user_test.go')
                 option.write_text(original.replace('Key string', 'Key int').replace('"old"', '"changed"'))
                 extra = ['docs/changes.SQL', 'deploy/sf-risk/events.sql', 'services/sf-risk/store.mjs',
-                         'docs/migration.sh']
+                         'docs/migration.sh', 'model/upgrade.SQL', 'model/Migration.go', 'model/config.json']
                 for name in extra:
                     Path(name).write_text('changed')
+                mixed = commit()
                 with self.assertRaises(SystemExit) as blocked:
-                    release.review_changes(safe, commit())
+                    release.review_changes(safe, mixed)
                 for path in extra + [str(test), str(option), 'model/user.go']:
                     self.assertIn(path, str(blocked.exception))
+                with self.assertRaises(SystemExit) as blocked:
+                    review_pr(mixed, safe + ':' + mixed)
+                for path in extra + [str(test), 'model/user.go']:
+                    self.assertIn(path, str(blocked.exception))
+                self.assertNotIn('MODEL_REVIEW_OVERRIDE', str(blocked.exception))
                 for change in (original.replace('"old"', 'db.Exec("sql")'),
                                original.replace('load()', 'load()\n\tdb.AutoMigrate()')):
                     option.write_text(change)
