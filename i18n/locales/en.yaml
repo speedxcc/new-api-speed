@@ -44,6 +44,7 @@ relay.access_token_unsupported: "Access tokens are not supported here"
 relay.request_rejected: "Request rejected by policy"
 relay.request_plugin_failed: "A request plugin failed"
 relay.response_rejected: "Response stopped by policy"
+relay.upstream_no_output: "The upstream ended the response without returning anything"
 
 distributor.no_available_channel_quota: "No available channel for model {{.Model}} under group {{.Group}}: all usable channels in this group were auto-disabled due to quota limits. Plan usage of each channel:"
 distributor.quota_channel_line: "{{.Channel}}: {{.Detail}}"

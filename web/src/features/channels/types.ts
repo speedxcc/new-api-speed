@@ -92,6 +92,7 @@ export const channelSchema = z.object({
   tag: z.string().nullish(),
   setting: z.string().nullish(),
   param_override: z.string().nullish(),
+  has_param_override: z.boolean().optional(),
   header_override: z.string().nullish(),
   remark: z.string().default(''),
   max_input_tokens: z.number().default(0),
@@ -128,6 +129,7 @@ export interface ChannelSettings {
   tls_insecure_skip_verify?: boolean
   /** Sub2API 管理密钥（x-api-key）；配置后渠道按账号池展示套餐用量 */
   sub2api_admin_key?: string
+  no_charge_empty_failure?: boolean
 }
 
 export interface ChannelOtherSettings {

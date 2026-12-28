@@ -45,6 +45,7 @@ relay.access_token_unsupported: "暂不支持使用 access token"
 relay.request_rejected: "请求被策略拒绝"
 relay.request_plugin_failed: "请求处理插件执行失败"
 relay.response_rejected: "回复被策略中止"
+relay.upstream_no_output: "上游没有返回任何内容就结束了响应"
 
 distributor.no_available_channel_quota: "分组 {{.Group}} 下模型 {{.Model}} 无可用渠道：该分组下可用渠道均已因额度限制被自动禁用，各渠道套餐额度状态如下"
 distributor.quota_channel_line: "{{.Channel}}：{{.Detail}}"
