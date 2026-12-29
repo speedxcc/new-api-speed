@@ -1,18 +1,20 @@
 import http from 'node:http'
 import {timingSafeEqual} from 'node:crypto'
 
-export function startAdmin({secret,report,update,decide,warning,port=8091,host}){
+export function startAdmin({secret,report,routing,update,decide,warning,port=8091,host}){
   if(!secret||secret.length<32)throw Error('invalid_admin_key')
   const expected=Buffer.from(secret)
   const server=http.createServer(async(req,res)=>{
     const reply=body=>res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(body))
     const key=Buffer.from(req.headers['x-risk-secret']??'')
     if(req.method==='GET'&&req.url==='/health'&&key.length===expected.length&&timingSafeEqual(key,expected))return reply({success:true})
+    if(req.method==='GET'&&req.url==='/routing'&&routing&&['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&
+      key.length===expected.length&&timingSafeEqual(key,expected))return reply(routing())
     const actor=Number(req.headers['x-risk-actor'])
     if(!Number.isSafeInteger(actor)||actor<1||key.length!==expected.length||!timingSafeEqual(key,expected))return res.writeHead(403).end()
     try{
       const route=req.method+' '+req.url
-      if(route==='GET /warning')return reply({success:true,data:{warning:warning(actor)}})
+      if(route==='GET /warning')return reply({success:true,data:{warning:await warning(actor)}})
       if(route==='GET /report')return reply({success:true,data:await report()})
       if(route!=='PUT /config'&&route!=='POST /action')return res.writeHead(404).end()
       if(req.headers['content-type']!=='application/json')return res.writeHead(415).end()

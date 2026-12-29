@@ -286,6 +286,52 @@ class ReleaseTests(unittest.TestCase):
                     self.assertRaisesRegex(SystemExit, 'Review DB migration'):
                 release.review_changes(before, failed)
 
+    def test_only_separate_literal_new_tables_and_nonunique_indexes_are_additive(self):
+        boundary = b"\n  const run=(q,...args)=>db.prepare(q).run(...args)\n"
+        original = b"existing DDL" + boundary + b"old logic"
+        def add(statement):
+            return original.replace(boundary, b"\n  db.exec('" + statement + b"')" + boundary)
+        for statement in [b"CREATE TABLE IF NOT EXISTS slots(id INTEGER PRIMARY KEY,name TEXT NOT NULL)",
+                          b"CREATE INDEX IF NOT EXISTS lookup ON slots(id, name)"]:
+            self.assertTrue(release.additive_store(original, add(statement)))
+            for old in (b"existing DDL", b"old logic"):
+                self.assertFalse(release.additive_store(original, add(statement).replace(old, b"modified")))
+        for statement in (b"DROP TABLE events", b"ALTER TABLE events ADD COLUMN x TEXT",
+                          b"CREATE UNIQUE INDEX IF NOT EXISTS idx ON slots(id)",
+                          b"CREATE TABLE IF NOT EXISTS slots(id INTEGER);DELETE FROM events",
+                          b"CREATE TABLE IF NOT EXISTS slots(id INTEGER)');evil('//",
+                          b"CREATE TABLE IF NOT EXISTS slots(id INTEGER DEFAULT (random()))"):
+            self.assertFalse(release.additive_store(original, add(statement)))
+
+    def test_runtime_tool_hash_omits_only_nonruntime_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            ops = base / 'deploy/sf-risk/ops'
+            ops.mkdir(parents=True)
+            (base/'scripts').mkdir()
+            (base/'scripts/deploy-risk.sh').touch()
+            (ops.parent/'events.sql').touch()
+            (ops/'deploy.py').touch()
+            old = release.tools_hash(base)
+            for name in ['README.md', 'test_deploy.py']:
+                (ops/name).write_text('new docs or test')
+                self.assertEqual(release.tools_hash(base), old)
+            for name in ['settings.example.json','server.sh','contract.json','release_manifest.py','more/check.py']:
+                item = ops/name
+                item.parent.mkdir(exist_ok=True)
+                item.write_text('runtime')
+                self.assertNotEqual(release.tools_hash(base), old)
+                item.unlink()
+
+    def test_only_regular_lab_sql_is_exempt(self):
+        for path,mode,allowed in [('services/sf-risk/lab/routes.sql','100644',True),
+                                  ('services/sf-risk/lab/routes.sql','120000',False),
+                                  ('services/sf-risk/lab/other/routes.sql','100644',False),
+                                  ('deploy/sf-risk/routes.sql','100644',False)]:
+            entry = mode + ' blob ' + 'b'*40 + '\t' + path
+            with self.subTest(path=path,mode=mode), patch.object(release, 'read',side_effect=[path+'\0','',entry]):
+                self.assertEqual(not list(release.review_range('a'*40,'c'*40)),allowed)
+
     def test_model_override_rejects_protected_changes_even_in_isolation(self):
         base, head = '7' * 40, '6' * 40
         parents = [base + ' ' + head, 'tree', 'tree']

@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/riskroutes"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
@@ -585,7 +586,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	c.Set(common2.UpstreamRequestIdKey, "")
-	if info.ChannelSetting.Sub2APITraceEnabled {
+	managed, proof := riskroutes.Attempt(req, info.ChannelId)
+	if info.ChannelSetting.Sub2APITraceEnabled || managed {
 		setSub2APITrace(c, req)
 	}
 	resp, err := relayClient.Do(req)
@@ -613,7 +615,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			resp.Proto)
 	}
 
-	if info.ChannelSetting.Sub2APITraceEnabled {
+	if resp.StatusCode == http.StatusForbidden && proof != nil {
+		proof(c.GetString(common2.UpstreamRequestIdKey))
+	}
+	if info.ChannelSetting.Sub2APITraceEnabled || managed {
 		// Prevent downstream header copying from replacing the trusted value.
 		resp.Header.Del(common2.RequestIdKey)
 	} else if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {

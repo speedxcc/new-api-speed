@@ -19,7 +19,9 @@ async function request(path,data,proof){
   if(proof)headers['X-Security-Proof']=proof
   const res=await fetch(api+path,{redirect:'error',headers,method:data?'POST':'GET',
     body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(6000)})
-  const body=await res.json()
+  // Rate limits and reverse proxies can reply without a JSON body.
+  if(!res.ok)await res.body?.cancel()
+  const body=res.ok?await res.json():null
   if(!res.ok||!body.success){
     if(access===token&&res.status===401){
       if(auth)forget()

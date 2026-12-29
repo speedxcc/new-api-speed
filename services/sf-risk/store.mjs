@@ -11,6 +11,7 @@ export function openStore(path){
   // Keep upstream IDs out of the dashboard's SELECT * FROM events. Old workers
   // ignore scoped_pending on rollback instead of attributing it to their single key.
   db.exec('CREATE TABLE IF NOT EXISTS event_routes(trace TEXT PRIMARY KEY,upstream_key INTEGER NOT NULL,upstream_user INTEGER NOT NULL,route_channels TEXT NOT NULL)')
+  db.exec('CREATE TABLE IF NOT EXISTS binding_versions(trace TEXT PRIMARY KEY,version TEXT NOT NULL)')
   const run=(q,...args)=>db.prepare(q).run(...args)
   const one=(q,...args)=>db.prepare(q).get(...args)
   const all=(q,...args)=>db.prepare(q).all(...args)
@@ -28,7 +29,8 @@ export function openStore(path){
         const created=run("INSERT OR IGNORE INTO events(trace,source,time,model,status) VALUES(?,?,?,?,'scoped_pending')",
           e.trace,e.source,Number(e.time),e.model)
         if(created.changes){
-          run('INSERT INTO event_routes VALUES(?,?,?,?)',e.trace,key,user,JSON.stringify(route.channels))
+          run('INSERT INTO event_routes VALUES(?,?,?,?)',e.trace,key,user,JSON.stringify(e.proof?[e.proof.channel]:route.channels))
+          if(e.proof)run('INSERT INTO binding_versions VALUES(?,?)',e.trace,e.proof.version)
         }else{
           run(`UPDATE events SET status='ambiguous' WHERE trace=? AND status='scoped_pending'
             AND EXISTS(SELECT 1 FROM event_routes WHERE trace=? AND (upstream_key<>? OR upstream_user<>?))`,
@@ -39,8 +41,8 @@ export function openStore(path){
     })
   }
   function pending(time){
-    return all(`SELECT e.*,r.upstream_key,r.upstream_user,r.route_channels
-      FROM events e LEFT JOIN event_routes r USING(trace)
+    return all(`SELECT e.*,r.upstream_key,r.upstream_user,r.route_channels,b.version AS binding_version
+      FROM events e LEFT JOIN event_routes r USING(trace) LEFT JOIN binding_versions b USING(trace)
       WHERE e.status IN ('pending','scoped_pending') AND e.retry<=? ORDER BY e.time,e.trace LIMIT 25`,time)
   }
   function accept(e,row,allowed){

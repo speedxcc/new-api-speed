@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/service/riskroutes"
 	"github.com/gin-gonic/gin"
 )
 
@@ -40,7 +41,12 @@ func joinPaths(absolutePath, relativePath string) string {
 
 func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
-	channelRoute.Use(middleware.AdminAuth())
+	channelRoute.Use(middleware.AdminAuth(), func(c *gin.Context) {
+		c.Next()
+		if c.Request.Method != http.MethodGet && !c.IsAborted() && c.Writer.Status() < 400 {
+			riskroutes.Notify()
+		}
+	})
 
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),

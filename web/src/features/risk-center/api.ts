@@ -28,6 +28,8 @@ export type Policy = {
   hours: number
   threshold: number
   users: number[]
+  scope?: 'all' | 'selected'
+  exemptUsers?: number[]
 }
 export type EventRow = {
   trace: string
@@ -66,6 +68,7 @@ export type Report = {
   heartbeat: number
   targets: Array<{
     uid: number
+    selectable?: boolean
     name: string
     strikes: number
     trace?: string
@@ -134,12 +137,22 @@ export function draft(p: Policy): Policy {
     hours,
     threshold,
     users,
+    scope: p.scope ?? (users.length ? 'selected' : 'all'),
+    exemptUsers: p.exemptUsers ?? [],
     tiered: p.tiered ?? false,
     temporaryAt: p.temporaryAt ?? 2,
     minutes: p.minutes ?? 1440,
   }
 }
+export function inScope(p: Policy, uid: number) {
+  return (
+    !p.exemptUsers?.includes(uid) &&
+    (p.scope === 'all' || p.users.includes(uid))
+  )
+}
+
 export function valid(p: Policy) {
+  const exempt = p.exemptUsers ?? []
   const { temporaryAt = 2, minutes = 1440 } = p
   return (
     Number.isInteger(temporaryAt) &&
@@ -155,6 +168,9 @@ export function valid(p: Policy) {
     Number.isInteger(p.hours) &&
     p.hours >= 1 &&
     p.hours <= 168 &&
-    (!p.enabled || p.users.length > 0)
+    exempt.length <= 500 &&
+    new Set(exempt).size === exempt.length &&
+    exempt.every((uid) => Number.isSafeInteger(uid) && uid > 0) &&
+    (!p.enabled || p.scope === 'all' || p.users.length > 0)
   )
 }

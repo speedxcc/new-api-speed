@@ -1,28 +1,3 @@
-// Only numeric identifiers belong here. The actual API keys stay in the gateways.
-export function keyRoutes(env){
-  const invalid=()=>{throw Error('invalid_key_routes')}
-  const id=n=>Number.isSafeInteger(n)&&n>0
-  let rows
-  if(env.SF_KEY_ROUTES!==undefined){
-    if(['SHARED_KEY_ID','SHARED_USER_ID','CHANNELS'].some(k=>env[k]!==undefined))invalid()
-    try{rows=JSON.parse(env.SF_KEY_ROUTES)}catch{invalid()}
-  }else{
-    rows=[{key_id:Number(env.SHARED_KEY_ID),user_id:Number(env.SHARED_USER_ID),
-      channels:(env.CHANNELS??'').split(',').map(Number)}]
-  }
-  if(!Array.isArray(rows)||!rows.length)invalid()
-  const byKey=new Map(), channels=new Set()
-  for(const row of rows){
-    if(!row||Object.keys(row).sort().join(',')!=='channels,key_id,user_id')invalid()
-    if(!id(row.key_id)||!id(row.user_id)||byKey.has(row.key_id))invalid()
-    if(!Array.isArray(row.channels)||!row.channels.length||!row.channels.every(id)||
-       new Set(row.channels).size!==row.channels.length)invalid()
-    byKey.set(row.key_id,row)
-    for(const channel of row.channels)channels.add(channel)
-  }
-  return {rows,byKey,channels:[...channels]}
-}
-
 export async function readBlocks(pool,routes,start,end){
   // Zip the two arrays. Two independent IN filters would also admit cross-user pairs.
   const result=await pool.query(`SELECT trace,source,event_time::int8 AS time,model,

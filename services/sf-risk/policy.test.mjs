@@ -1,5 +1,6 @@
 import test from 'node:test'
-import {keyRoutes,allowedChannels,readBlocks} from './routes.mjs'
+import {allowedChannels,readBlocks} from './routes.mjs'
+import {resolveSnapshot} from './dynamic.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -29,9 +30,9 @@ test('native events require a unique matching failed request',()=>{
   assert.equal(check({}, {...e,source:'observe'}),'invalid_event')
 })
 test('audit reader accepts only the two native event sources',async()=>{
-  const routes=keyRoutes({SF_KEY_ROUTES:JSON.stringify([
+  const routes=mapped([
     {key_id:5,user_id:4,channels:[7]},{key_id:12,user_id:8,channels:[9]}
-  ])})
+  ])
   const pool={async query(sql,params){
     assert.match(sql,/e\.source=ANY\(\$5::text\[\]\)/)
     assert.deepEqual(params,[5,10,[5,12],[4,8],['keyword','native']])
@@ -42,13 +43,13 @@ test('audit reader accepts only the two native event sources',async()=>{
 test('retry missing log, review duplicates',()=>{
   for(const [total,status] of [[0,'pending'],[2,'ambiguous']])assert.equal(match(e,{...page,total},[5],1000),status)
 })
-test('allowlist binds username, id and non-admin role',()=>{
+test('eligibility binds username, id, status and non-admin role',()=>{
   const list=parseTargets('15:riskcase,16:riskpeer')
-  const user={id:15,username:'riskcase',role:1}
-  assert.ok(eligible(user,list))
-  for(const diff of [{role:10},{role:100},{id:12},{username:'other'},{deleted_at:'yesterday'}])assert.ok(!eligible({...user,...diff},list))
+  const user={id:15,username:'riskcase',role:1,status:1}
+  assert.ok(eligible(user,15,list.get(15),1))
+  for(const diff of [{role:10},{role:100},{status:2},{id:12},{username:'other'},{deleted_at:'yesterday'}])assert.ok(!eligible({...user,...diff},15,list.get(15),1))
   assert.throws(()=>parseTargets('15:riskcase,15:another'))
-  assert.ok(!eligible(user,parseTargets()))
+  assert.ok(!eligible(user,15,undefined,1))
   assert.equal(cutoff(100000,24),13600)
 })
 test('two detectors or upstream retries count once per frontend request',()=>{
@@ -82,16 +83,14 @@ const bindings=[
   {key_id:12,user_id:2,channels:[7]},
   {key_id:13,user_id:3,channels:[9]},
 ]
-const mapped=rows=>keyRoutes({SF_KEY_ROUTES:JSON.stringify(rows)})
-test('key routes support rotation and reject partial, duplicate or ambiguous configuration',()=>{
-  const legacy={SHARED_USER_ID:'2',SHARED_KEY_ID:'11',CHANNELS:'5,7'}
-  assert.deepEqual(keyRoutes(legacy).rows,[bindings[0]])
-  assert.deepEqual(mapped(bindings).channels,[5,7,9])
-  assert.throws(()=>keyRoutes({...legacy,SF_KEY_ROUTES:'[]'}))
-  for(const rows of [null,[],[...bindings,bindings[0]],...[
-    {key_id:0},{user_id:'2'},{key_id:2**53},{channels:[]},{channels:[5,5]},{channels:[0]},{key:'unexpected'},
-  ].map(diff=>[{...bindings[0],...diff}])])assert.throws(()=>mapped(rows))
-})
+function mapped(keys){
+  const rows=[],slots=[]
+  for(const {key_id,user_id,channels} of keys)for(const channel of channels){
+    slots.push({channel,generation:String(slots.length).padStart(32,'0'),fingerprint:String(key_id).padStart(64,'0')})
+    rows.push({pos:slots.length,kid:key_id,uid:user_id,expires:null})
+  }
+  return resolveSnapshot({at:1000,invalid:[],slots},rows,1000)
+}
 
 test('multiple keys share one strike counter, never each other’s channels or ownership',()=>{
   const db=openStore(':memory:'),routes=mapped(bindings)

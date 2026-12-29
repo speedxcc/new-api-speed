@@ -260,6 +260,14 @@ function Panel({
         <Badge variant={r.policy.enabled ? 'default' : 'secondary'}>
           {r.policy.enabled ? t('Automatic suspension') : t('Review only')}
         </Badge>
+        <Badge variant='outline'>
+          {r.policy.scope === 'all'
+            ? t('All regular users')
+            : t('Eligible users')}
+          {r.policy.exemptUsers?.length
+            ? ` · ${t('Exempt user IDs')} (${r.policy.exemptUsers.length})`
+            : null}
+        </Badge>
         <span>
           {t('{{count}} strikes in {{hours}} h', {
             count: r.policy.threshold,

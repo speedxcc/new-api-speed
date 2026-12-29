@@ -28,7 +28,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { formatTimestamp } from '@/lib/format'
 
-import type { Decision, Report, Policy } from './api'
+import { inScope, type Decision, type Report, type Policy } from './api'
 
 export function Stages({
   policy: p,
@@ -374,7 +374,7 @@ export function Suspensions({
                 <Button
                   size='sm'
                   variant='outline'
-                  disabled={busy || !r.policy.users.includes(u.uid)}
+                  disabled={busy || !inScope(r.policy, u.uid)}
                   onClick={() =>
                     decide({
                       action: 'ban',
@@ -393,9 +393,13 @@ export function Suspensions({
         })}
       </div>
       <p className='text-muted-foreground text-xs'>
-        {t(
-          'Only listed accounts are eligible. Counts reflect the saved policy.'
-        )}
+        {r.policy.scope === 'all'
+          ? t(
+              'New users are included automatically. Administrators are always exempt.'
+            )
+          : t(
+              'Only listed accounts are eligible. Counts reflect the saved policy.'
+            )}
       </p>
     </div>
   )

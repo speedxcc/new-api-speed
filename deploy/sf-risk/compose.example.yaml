@@ -2,12 +2,16 @@
 # Paths are relative to the test stack's first Compose file.
 services:
   newapi:
+    volumes: ["sfroutes:/run/sf-routes"]
     environment:
+      SF_ROUTE_DIR: /run/sf-routes
+      SF_ROUTE_KEY: ${SF_ROUTE_KEY:?}
+      SF_ROUTE_ORIGIN: http://sub2api:8080
       SF_RISK_SECRET: ${SF_RISK_SECRET:?}
       ERROR_LOG_ENABLED: "true"
   risk:
     image: sf-risk:dev
-    volumes: ["riskstate:/state", "riskpolicy:/policy"]
+    volumes: ["riskstate:/state", "riskpolicy:/policy", "sfroutes:/run/sf-routes:ro"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -21,14 +25,13 @@ services:
       SF_RISK_SECRET: ${SF_RISK_SECRET:?}
       READER_PW: ${READER_PW:?}
       OPERATOR_PW: ${OPERATOR_PW:?}
-      SHARED_KEY_ID: ${SHARED_KEY_ID:?}
-      SHARED_USER_ID: ${SHARED_USER_ID:?}
-      CHANNELS: ${LAB_CHANNELS:?}
+      SF_ROUTE_DIR: /run/sf-routes
       AUTO_DISABLE: "false"
       TARGETS: ""
       THRESHOLD: "3"
       WINDOW_HOURS: "24"
 volumes:
+  sfroutes: {}
   riskstate: {}
   riskpolicy: {}
 networks:

@@ -1,5 +1,17 @@
 # sf-risk
 
-在此目录执行 `docker build -t sf-risk:dev .` 和 `docker run --rm --network none sf-risk:dev node --test`。唯一服务入口为 `node worker.mjs`。仅消费 Sub2API 原生预拦截记录，检测策略与词表由 Sub2API 管理。ops 下的 Node 工具随镜像运行。
+单实例 Node 24 Worker。入口为 `node worker.mjs`，只支持动态路由。执行 `node --test` 或在本目录执行 `docker build -t sf-risk:dev .` 和 `docker run --rm --network none sf-risk:dev node --test`。
 
-[接口及本地联调](../../deploy/sf-risk/README.md) · [部署、版本组合与回滚](../../deploy/sf-risk/ops/README.md)
+[本地联调](lab/README.md) · [风控中心与处罚](../../deploy/sf-risk/README.md) · [部署和回滚](../../deploy/sf-risk/ops/README.md)
+
+## 路由与处罚
+
+- New API 向专用卷写入渠道快照和请求证明，Worker 通过 `SF_ROUTE_DIR` 只读挂载。Sub2API 通过受限函数核验有效 Key。缺少挂载路径、混用静态映射或传入匹配密钥时拒绝启动。
+- 首次默认观察。新策略默认覆盖全部普通用户，含后续注册用户。超级管理员在风控中心配置免封 ID 和处罚开关。已有定向策略保留原范围，可手动切换为全体。管理员和超级管理员始终豁免。
+- 按命中事件查询账号，核对唯一日志、用户名、ID、普通用户角色和状态。已核实身份保存在 SQLite，后续身份不一致时不自动处置。开启或扩大范围、移出免封名单时排除此前的延迟事件。
+- 分级开启后支持警告、临时封禁、到期解封和再次违规升级为永久封禁。关闭分级时按阈值永久封禁。停用自动处罚后仍处理已有临时封禁到期。手动解封通过管理员二次验证。共享的 Sub2API 用户不参与处罚。
+- 计次前核对每次实际请求的证明、审计和唯一日志。封禁前重新读取绑定，未能核实的旧计次转为复核。超过短期请求证明保留期时使用已核实并保存的绑定版本。网关重启会更换槽位代次，既有未处罚计次可能进入复核。已确认临时处罚的累计分按策略保留。
+
+## 健康与发布
+
+容器内 `node ops/check.mjs resolver` 核验只读权限。`node ops/routing.mjs` 在观察和处罚开启期间都可独立比对网关快照、数据库和进程加载结果。首次启用须 `ready` 且全量匹配。后续 VPS 自动发布允许保持自动封禁开启，要求路由完整且策略与状态卷连续。内部 `--bindings` 校验比对进程与持久化策略，返回仅供拉取器本机比较的摘要。只有观察模式下，其他检查全部通过且已有绑定未减少时，非零 `partial` 才可作为覆盖告警。
