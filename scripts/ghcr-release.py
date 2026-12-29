@@ -289,12 +289,16 @@ OWNER = 'speedxcc'
 DEV_CHECK = 'SpeedFaster / N100 E2E'
 
 
-def tools_hash():
-    base = Path(__file__).resolve().parents[1]
+def tools_hash(base=None):
+    base = base or Path(__file__).resolve().parents[1]
     files = [base / 'scripts/deploy-risk.sh', base / 'deploy/sf-risk/events.sql']
-    files.extend(sorted((p for p in (base / 'deploy/sf-risk/ops').iterdir() if p.is_file()), key=lambda p: p.name))
+    ops = base / 'deploy/sf-risk/ops'
+    excluded = {'README.md', 'test_deploy.py'}
+    files.extend(sorted((p for p in ops.rglob('*') if p.is_file() and '__pycache__' not in p.parts
+                         and p.relative_to(ops).as_posix() not in excluded), key=lambda p: p.relative_to(ops).as_posix()))
     h = hashlib.sha256()
     for p in files:
+        require(p.resolve() == p, 'Unexpected deployment tool path')
         h.update(p.relative_to(base).as_posix().encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
 
@@ -403,15 +407,52 @@ def option_defaults_only(base, sha):
     return old is not None and old == without_defaults(sha)
 
 
+def compatible_store(base, sha, path):
+    entries = [read('git', '--literal-pathspecs', 'ls-tree', rev, '--', path) for rev in (base, sha)]
+    if not regular_files(entries) or not all(entries):
+        return False
+    old, new = [entry.split()[2] for entry in entries]
+    if base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df' and new == '1f0089444a703c66a48eca6a5f32110509121ffd':
+        return True
+    # The binding change also updates INSERT/SELECT logic. Only this exact
+    # old/new pair is covered by the old-worker reopen regression.
+    if (old, new) == ('1f0089444a703c66a48eca6a5f32110509121ffd', '245b0706d11a4a964d5a6e57720118468934e07d'):
+        return True
+    if old == new:
+        return False
+    before, after = [subprocess.check_output(['git', 'show', rev + ':' + path]) for rev in (base, sha)]
+    return additive_store(before, after)
+
+
+def additive_store(before, after):
+    # Accept literal CREATE statements only at the schema boundary. Any other
+    # byte change (including an edit to existing DDL or JS) needs review.
+    boundary = b'\n  const run=(q,...args)=>db.prepare(q).run(...args)\n'
+    if before.count(boundary) != 1 or after.count(boundary) != 1:
+        return False
+    old, tail = before.split(boundary)
+    new, rest = after.split(boundary)
+    if tail != rest or not new.startswith(old + b'\n'):
+        return False
+    name = rb'[a-z][a-z0-9_]{0,62}'
+    column = name + rb' (?:INTEGER|REAL|BLOB|TEXT)(?: PRIMARY KEY| NOT NULL)?'
+    table = rb'TABLE IF NOT EXISTS ' + name + rb'\(' + column + rb'(?:, ?' + column + rb')*\)'
+    index = rb'INDEX IF NOT EXISTS ' + name + rb' ON ' + name + rb'\(' + name + rb'(?:, ?' + name + rb')*\)'
+    statement = rb"  db\.exec\('CREATE (?:" + table + b'|' + index + rb")'\)"
+    return all(re.fullmatch(statement, line) for line in new[len(old)+1:].split(b'\n'))
+
+
 def review_range(base, sha):
     changes = read('git', 'diff', '--name-only', '--no-renames', '-z', base, sha, '--')
     for p in changes.split('\0'):
         if p == 'services/sf-risk/store.mjs':
-            if not (base == '5b7bc1d8c8251b9ff98a1ba4be34568b5c2227df'
-                    and read('git', 'ls-tree', sha, '--', p) ==
-                    f'100644 blob 1f0089444a703c66a48eca6a5f32110509121ffd\t{p}'):
+            if not compatible_store(base, sha, p):
                 yield 'worker', f'Review worker migration: {p!r} (Worker 持久化状态和回退兼容性)'
             continue
+        if re.fullmatch(r'services/sf-risk/lab/[A-Za-z0-9_-]+[.]sql', p):
+            entries = [read('git', '--literal-pathspecs', 'ls-tree', rev, '--', p) for rev in (base, sha)]
+            if regular_files(entries):
+                continue
         if p.lower().endswith('.sql'):
             kind = 'sql'
             reason = '审计视图、权限和部署工具摘要' if p == 'deploy/sf-risk/events.sql' else 'SQL 脚本'

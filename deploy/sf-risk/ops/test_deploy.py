@@ -14,7 +14,7 @@ class DeploymentTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
         self.c = deploy.load(deploy.OPS / 'settings.example.json')
-        self.c.update(channels=[5], shared_user_id=2, shared_key_id=1)
+        self.c['secrets']['SF_ROUTE_KEY'] = 'e'*64
         self.c['secrets']['OPERATOR_PW'] = 'test-operator-only'
         self.c['secrets']['READER_PW'] = 'test-reader-only'
 
@@ -84,23 +84,61 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaises((ValueError,RuntimeError)):
                     deploy.channel_manifest(c,dev['sha'])
 
-    def test_key_routes_are_explicit_and_reload_only_the_risk_pair(self):
-        routes = [dict(key_id=i,user_id=2,channels=[5,i+10]) for i in (1,2,3)]
-        c = dict(self.c,shared_key_id=0,shared_user_id=0,channels=[],key_routes=routes)
-        manifest = deploy.overlay(c,self.path,'app','risk')
-        env = manifest['services']['risk']['environment']
-        self.assertEqual(json.loads(env['SF_KEY_ROUTES']), routes)
+    def test_dynamic_feed_is_read_only_and_secret_stays_with_gateway(self):
+        c=dict(self.c,targets='15:riskcase')
+        manifest=deploy.overlay(c,self.path,'app','worker')
+        gateway,risk=manifest['services']['new-api'],manifest['services']['risk']
+        self.assertEqual(gateway['environment']['SF_ROUTE_KEY'],'${SF_DEPLOY_SF_ROUTE_KEY}')
+        self.assertNotIn('e'*64,json.dumps(manifest))
+        self.assertNotIn('SF_ROUTE_KEY',risk['environment'])
+        self.assertIn('sfroutes:/run/sf-routes:ro',risk['volumes'])
+        self.assertEqual(deploy.route_environment(c),{'SF_ROUTE_DIR':'/run/sf-routes','TARGETS':'15:riskcase'})
+        before=dict(app_id='a',risk_id='r',route_env={})
+        after=dict(before,route_env=deploy.route_environment(c))
+        for a,b in [(before,after),(after,before)]:
+            self.assertEqual(deploy.changed_services('new-api',a,b),['new-api','risk'])
+        for change in [dict(route_mode='static'),dict(shared_key_id=5),dict(channels=[5]),
+                       dict(route_mode='auto'),dict(secrets={})]:
+            with self.assertRaises(RuntimeError):
+                deploy.route_environment(dict(c,**change))
+
+    def test_partial_coverage_is_only_healthy_after_full_initial_activation(self):
+        partial=dict(coverage='partial',slots=2,matched=1,unresolved=[10])
+        self.assertTrue(deploy.verified_routes(partial,require_full=False))
+        self.assertFalse(deploy.verified_routes(partial,require_full=True))
+        for change in [dict(matched=0),dict(matched=True),dict(unresolved=[]),dict(coverage='idle'),
+                       dict(coverage='syncing'),dict(coverage='ready'),dict(coverage='unavailable')]:
+            self.assertFalse(deploy.verified_routes(dict(partial,**change),require_full=False))
+        self.assertTrue(deploy.verified_routes(dict(coverage='ready',slots=1,matched=1,unresolved=[]),
+                                                require_full=True))
+
+    def test_dynamic_requires_compatible_images_and_cannot_roll_back_to_static(self):
+        c=self.c
+        labels={'io.speedfaster.native-trace':'1'}
+        with self.assertRaisesRegex(RuntimeError,'Dynamic route image'):
+            deploy.check_route_capability(labels)
+        deploy.check_route_capability({**labels,'io.speedfaster.dynamic-routes':'1'})
+        tool=object.__new__(deploy.Deploy)
+        tool.c=c
+        tool.state={'active':'dynamic'}
+        before=dict(native_trace=True,route_env=dict(SF_ROUTE_DIR=deploy.FEED))
+        with patch.object(deploy,'images',side_effect=[before,dict(native_trace=True,route_env={})]):
+            with self.assertRaisesRegex(RuntimeError,'stale static routes'):
+                tool.switch('old')
+
+    def test_only_dynamic_routes_and_target_scope_changes_reload_worker(self):
+        c = dict(self.c,targets='15:riskcase')
+        env = deploy.overlay(c,self.path,'app','risk')['services']['risk']['environment']
+        self.assertEqual(env['TARGETS'], '15:riskcase')
+        self.assertNotIn('SF_KEY_ROUTES',env)
         self.assertNotIn('SHARED_KEY_ID',env)
-        before = dict(app_id='a',proxy_id='p',trace_config='t',risk_id='r')
+        before = dict(app_id='a',risk_id='r',route_env=deploy.route_environment(self.c))
         after = dict(before,route_env=deploy.route_environment(c))
         self.assertEqual(deploy.changed_services('app',before,after), ['risk'])
         self.assertEqual(deploy.changed_services('app',after,after), [])
-        with self.assertRaises(RuntimeError):
-            deploy.route_environment(dict(self.c,key_routes=routes))
-        for bad in [[],routes+routes,[dict(routes[0],channels=[])],[dict(routes[0],key_id=True)],
-                    [dict(routes[0],user_id=0)],[dict(routes[0],key='unexpected')]]:
+        for old in ('key_routes','channels','shared_key_id','shared_user_id'):
             with self.assertRaises(RuntimeError):
-                deploy.route_environment(dict(c,key_routes=bad))
+                deploy.route_environment({**c, old:[]})
 
     def test_no_pull_for_untrusted_references(self):
         with patch.object(deploy, 'docker') as pull:
@@ -132,7 +170,7 @@ class DeploymentTests(unittest.TestCase):
             docker.assert_called_once_with('pull', '--quiet', 'ghcr.io/speedxcc/sf-risk@' + pair['risk']['digest'], timeout=1200)
 
     def test_failed_partial_rollout_only_restores_worker(self):
-        before = dict(app_id='a', risk_id='r1', native_trace=True, contract=deploy.CONTRACT, ref='main')
+        before = dict(app_id='a', risk_id='r1', native_trace=True, route_env=deploy.route_environment(self.c), contract=deploy.CONTRACT, ref='main')
         after = {**before, 'risk_id': 'r2'}
         with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
                 patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), patch.object(deploy, 'images', side_effect=[before, after]):
@@ -215,7 +253,10 @@ class DeploymentTests(unittest.TestCase):
             tool.state.update(active='good', previous='older')
             for fail_recovery in (False, True):
                 errors = [RuntimeError('unhealthy'), RuntimeError('also unhealthy') if fail_recovery else None]
-                with patch.object(tool, 'mysql_backup'), patch.object(tool, 'backup'), patch.object(tool, 'activate', side_effect=errors) as act:
+                before = dict(app_id='a', risk_id='r', native_trace=True, contract=deploy.CONTRACT, ref='main',
+                              route_env=deploy.route_environment(self.c))
+                with patch.object(deploy, 'images', side_effect=[before, dict(before,app_id='b',risk_id='y')]), \
+                        patch.object(tool, 'mysql_backup'), patch.object(tool, 'backup'), patch.object(tool, 'activate', side_effect=errors) as act:
                     with self.assertRaises(RuntimeError):
                         tool.switch('candidate')
                     self.assertEqual([call.args[0] for call in act.call_args_list], ['candidate', 'good'])

@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatNumber, formatTimestamp } from '@/lib/format'
 
-import type { Decision, EventRow, Report } from './api'
+import { inScope, type Decision, type EventRow, type Report } from './api'
 
 const needsReview = new Set([
   'unresolved',
@@ -191,7 +191,7 @@ export function Events({
                 e.status === 'strike' &&
                 ['native', 'keyword'].includes(e.source) &&
                 e.uid &&
-                r.policy.users.includes(e.uid) &&
+                inScope(r.policy, e.uid) &&
                 e.time >= r.now - r.policy.hours * 3600
               if (
                 locked ||
@@ -278,6 +278,8 @@ export function History({ report: r }: { report: Report }) {
   const fields: Record<string, string> = {
     enabled: t('Automatic suspension'),
     users: t('Eligible users'),
+    scope: t('All regular users'),
+    exemptUsers: t('Exempt user IDs'),
     threshold: t('Threshold'),
     tiered: t('Graduated penalties'),
     temporaryAt: t('Temporary threshold'),

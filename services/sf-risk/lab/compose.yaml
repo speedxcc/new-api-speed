@@ -1,0 +1,95 @@
+name: sf-idlab
+networks:
+  ingress: {}
+  default:
+    internal: true
+services:
+  mock:
+    image: debian:bookworm-slim
+    command: ["/node","/mock.mjs"]
+    volumes: ["./node:/node:ro","./mock.mjs:/mock.mjs:ro"]
+  ingress:
+    image: debian:bookworm-slim
+    command: ["/node","/forward.mjs"]
+    volumes: ["./node:/node:ro","./forward.mjs:/forward.mjs:ro"]
+    ports: ["127.0.0.1:18080:8080","127.0.0.1:13001:3000"]
+    networks: [default, ingress]
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DBPW}
+      POSTGRES_DB: sublab
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "sublab"]
+      interval: 2s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+  sub2api:
+    image: debian:bookworm-slim
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+    volumes: ["./sub2api:/app/sub2api:ro","subdata:/app/data"]
+    working_dir: /app
+    command: ["/app/sub2api"]
+    environment:
+      DATA_DIR: /app/data
+      AUTO_SETUP: "true"
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_MODE: release
+      TZ: UTC
+      DATABASE_HOST: db
+      DATABASE_USER: postgres
+      DATABASE_DBNAME: sublab
+      DATABASE_PASSWORD: ${DBPW}
+      DATABASE_SSLMODE: disable
+      REDIS_HOST: redis
+      ADMIN_EMAIL: lab@example.invalid
+      ADMIN_PASSWORD: ${ADMIN}
+      JWT_SECRET: ${JWT}
+      TOTP_ENCRYPTION_KEY: ${SESSION}
+      SECURITY_URL_ALLOWLIST_ENABLED: "false"
+      SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP: "true"
+      SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS: "true"
+  newapi:
+    image: debian:bookworm-slim
+    volumes: ["./new-api:/new-api:ro","./routes:/routes","appdata:/data"]
+    working_dir: /data
+    command: ["/new-api"]
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      SQL_DSN: postgres://postgres:${DBPW}@db:5432/newlab?sslmode=disable
+      SESSION_SECRET: ${SESSION}
+      ERROR_LOG_ENABLED: "true"
+      SF_RISK_SECRET: ${RISK}
+      SF_ROUTE_DIR: /routes
+      SF_ROUTE_KEY: ${BINDING}
+      SF_ROUTE_ORIGIN: http://sub2api:8080
+      GIN_MODE: release
+      TZ: UTC
+  risk:
+    image: debian:bookworm-slim
+    volumes: ["./node:/node:ro","./node_modules:/opt/node_modules:ro","./sf-risk:/opt/risk:ro","./routes:/routes:ro","riskstate:/state","policy:/policy"]
+    working_dir: /opt/risk
+    command: ["/node","worker.mjs"]
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      SF_RISK_SECRET: ${RISK}
+      SF_PG_DATABASE: sublab
+      READER_PW: ${READER}
+      SF_ROUTE_DIR: /routes
+      OPERATOR_PW: ${OPERATOR}
+      SF_OPERATOR: riskoperator
+      AUTO_DISABLE: "false"
+      TARGETS: ""
+volumes:
+  pg:
+  subdata:
+  appdata:
+  riskstate:
+  policy:

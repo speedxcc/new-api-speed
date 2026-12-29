@@ -54,37 +54,40 @@ def load(path):
     return json.loads(path.read_text())
 
 
-ROUTE_FIELDS = ('SHARED_KEY_ID', 'SHARED_USER_ID', 'CHANNELS', 'SF_KEY_ROUTES')
+FEED = '/run/sf-routes'
+
+
+def feed_enabled(data):
+    return bool(data and data.get('route_env', {}).get('SF_ROUTE_DIR') == FEED)
+
+
+def check_route_capability(labels):
+    require(labels.get('io.speedfaster.dynamic-routes') == '1', 'Dynamic route image required')
+
+
+def verified_routes(result, *, require_full):
+    if not isinstance(result, dict):
+        return False
+    slots, matched = result.get('slots'), result.get('matched')
+    if type(slots) is not int or type(matched) is not int or not 0 < matched <= slots <= 4096:
+        return False
+    missing = result.get('unresolved')
+    if result.get('coverage') == 'ready':
+        return matched == slots and missing == []
+    return (not require_full and result.get('coverage') == 'partial'
+            and isinstance(missing, list) and bool(missing)
+            and all(type(cid) is int and cid > 0 for cid in missing))
 
 
 def route_environment(c):
-    def identifier(n):
-        return type(n) is int and 0 < n < 2**53
-
-    if 'key_routes' not in c:
-        require(identifier(c.get('shared_key_id')) and identifier(c.get('shared_user_id')),
-                'Missing upstream IDs')
-        channels = c.get('channels')
-        require(isinstance(channels, list) and channels and all(map(identifier, channels))
-                and len(set(channels)) == len(channels), 'Invalid channels')
-        return dict(CHANNELS=','.join(map(str, channels)), SHARED_USER_ID=str(c['shared_user_id']),
-                    SHARED_KEY_ID=str(c['shared_key_id']))
-
-    require(not any(c.get(k) for k in ('shared_key_id', 'shared_user_id', 'channels')),
-            'Use either key_routes or the legacy shared key fields')
-    routes = c['key_routes']
-    require(isinstance(routes, list) and routes, 'Missing key routes')
-    keys = set()
-    for route in routes:
-        require(isinstance(route, dict) and set(route) == {'key_id', 'user_id', 'channels'},
-                'Expected key_id, user_id and channels')
-        require(identifier(route['user_id']) and identifier(route['key_id']) and route['key_id'] not in keys,
-                'Invalid or duplicate upstream key ID')
-        keys.add(route['key_id'])
-        channels = route['channels']
-        require(isinstance(channels, list) and channels and all(map(identifier, channels))
-                and len(set(channels)) == len(channels), 'Invalid route channels')
-    return dict(SF_KEY_ROUTES=json.dumps(routes, sort_keys=True, separators=(',', ':')))
+    require(c.get('route_mode', 'dynamic') == 'dynamic' and
+            not {'key_routes','channels','shared_user_id','shared_key_id'}.intersection(c),
+            'Remove static routes and configure the dynamic resolver before updating')
+    matching = c.get('secrets',{}).get('SF_ROUTE_KEY','')
+    require(isinstance(matching,str) and re.fullmatch(r'[0-9a-f]{64}',matching)
+            and all(matching != c['secrets'].get(k) for k in VAR),
+            'A dedicated 32-byte matching secret is required')
+    return dict(SF_ROUTE_DIR=FEED, TARGETS=c['targets'])
 
 
 def settings():
@@ -111,7 +114,7 @@ def settings():
     require(all(isinstance(s[k],str) and '\n' not in s[k] and '\0' not in s[k] for k in VAR),'Bad credentials')
     require(len(s['SF_RISK_SECRET'])>=32 and s['OPERATOR_PW'] and s['READER_PW'],'Fill required secrets')
     # Whitelist the only credentials the worker needs, including on older hosts.
-    c['secrets']={k:s[k] for k in VAR}
+    c['secrets']={k:s[k] for k in VAR + ('SF_ROUTE_KEY',)}
     return c
 
 
@@ -193,7 +196,7 @@ def validate_installed(data, ref):
 
 def changed_services(service, before, after):
     changes = []
-    if not before or not after or before['app_id'] != after['app_id']:
+    if not before or not after or before['app_id'] != after['app_id'] or feed_enabled(before) != feed_enabled(after):
         changes.append(service)
     if (not before or not after or before['risk_id'] != after['risk_id']
             or before.get('route_env') != after.get('route_env')):
@@ -219,14 +222,21 @@ def overlay(c, release, app, risk):
     env.update(SF_NEWAPI_URL='http://'+c['service']+':3000', SF_SUB_URL='http://'+peer,
                SF_OPERATOR=c['operator'], SF_PG_HOST=c['pg_host'],SF_PG_DATABASE=c['pg_database'],
                SF_PG_PORT=str(c['pg_port']), **route_environment(c),
-               TARGETS=c['targets'],AUTO_DISABLE='false')
+               AUTO_DISABLE='false')
     services={
         c['service']:{'image':app,'environment':{'SF_RISK_SECRET':secret('SF_RISK_SECRET'),'ERROR_LOG_ENABLED':'true'},
                       'labels':{'com.centurylinklabs.watchtower.enable':'false'}},
         'risk':{**defaults,'environment':env,'networks':both,'volumes':['sfpolicy:/policy','sfstate:/state'],
                 'healthcheck':{**health,'test':['CMD','node','ops/check.mjs','heartbeat']}},
     }
-    return {'services':services,'networks':networks,'volumes':{'sfpolicy':{},'sfstate':{}}}
+    volumes={'sfpolicy':{},'sfstate':{}}
+    volumes['sfroutes']={}
+    gateway=services[c['service']]
+    gateway['environment'].update(SF_ROUTE_KEY=secret('SF_ROUTE_KEY'),
+                                  SF_ROUTE_DIR=FEED, SF_ROUTE_ORIGIN='http://'+peer)
+    gateway['volumes']=['sfroutes:'+FEED]
+    services['risk']['volumes'].append('sfroutes:'+FEED+':ro')
+    return {'services':services,'networks':networks,'volumes':volumes}
 
 
 class Deploy:
@@ -235,6 +245,7 @@ class Deploy:
         self.service=c['service']
         self.prefix=['compose','-p',c['project'],'-f',c['compose']]
         self.env={**os.environ,**{'SF_DEPLOY_'+k:c['secrets'][k] for k in VAR}}
+        self.env['SF_DEPLOY_SF_ROUTE_KEY']=c['secrets']['SF_ROUTE_KEY']
         self.current=STORE/'current.json'
         self.pending=STORE/'pending.json'
         self.identity=[c[k] for k in ('compose','project','service')]
@@ -277,7 +288,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
                input=statement.encode(),capture=True,stderr=sp.DEVNULL)
         print('Created read-only view and role. No original table changed.')
 
-    def health(self,v,check_operator=True):
+    def health(self,v,check_operator=True,require_full_routes=False):
         def check(step,*args):
             self.compose(v,'exec','-T','risk','node','ops/check.mjs',step,*args,capture=True,
                          stderr=sp.DEVNULL,timeout=16)
@@ -301,6 +312,21 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
                     pass
                 require(attempt<35,'New API host health check failed')
                 time.sleep(5)
+        if feed_enabled(images(v)):
+            check('resolver')
+            for attempt in range(16):
+                try:
+                    raw=self.compose(v,'exec','-T','risk','node','ops/routing.mjs',capture=True,
+                                     stderr=sp.DEVNULL,timeout=16)
+                    result=json.loads(raw)
+                    if verified_routes(result, require_full=require_full_routes):
+                        if result['coverage']=='partial':
+                            print('Warning: partial route coverage',flush=True)
+                        break
+                except (sp.CalledProcessError,ValueError,sp.TimeoutExpired):
+                    pass
+                require(attempt<15,'Dynamic route coverage unavailable')
+                time.sleep(2)
         if check_operator:
             check('operator')
         print('Healthy:',v,flush=True)
@@ -384,16 +410,16 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         release = STORE/version
         for key in ('app','risk'):
             _, labels = inspect_image(data[key+'_id'])
+            check_route_capability(labels)
             require(labels.get('io.speedfaster.native-trace') == '1', 'Native trace image required: '+key)
         data['native_trace'] = True
-        # Persist only routing IDs. Reusing an image must still apply routing changes.
         old = load(STORE/active/'overlay.json') if current else None
-        if rollback_risk:
-            prior = load(STORE/self.state['risk_previous']/'overlay.json')
-            env = prior['services']['risk']['environment']
-            data['route_env'] = {k:env[k] for k in ROUTE_FIELDS if k in env}
-        else:
-            data['route_env'] = route_environment(self.c)
+        data['route_env'] = route_environment(self.c)
+        if risk_only:
+            require(feed_enabled(current), 'First dynamic deployment requires a joint update')
+            if rollback_risk:
+                require(previous.get('route_env') == data['route_env'],
+                        'Previous worker requires a different deployment configuration')
         changes = changed_services(self.service, current, data)
         if not changes:
             print('Already running the selected images. No containers changed.')
@@ -406,8 +432,6 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             manifest['networks'] = old['networks']
             manifest['services']['risk'] = old['services']['risk']
             env = manifest['services']['risk']['environment']
-            for k in ROUTE_FIELDS:
-                env.pop(k, None)
             env.update(data['route_env'])
         services = manifest['services']
         for name, key, suffix in [(self.service, 'app_id', 'newapi'), ('risk', 'risk_id', 'risk')]:
@@ -420,16 +444,11 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         save(release/'images.json', data)
         save(release/'overlay.json', manifest)
         risk = services['risk']['image']
-        if 'SF_KEY_ROUTES' in data['route_env']:
-            # Older workers cannot safely interpret a multi-key configuration.
-            docker('run', '--rm', '--network', 'none', '-e', 'SF_KEY_ROUTES', risk, 'node',
-                   '--input-type=module', '-e', "import {keyRoutes} from './routes.mjs'; keyRoutes(process.env)",
-                   env={**os.environ, **data['route_env']})
         docker('run', '--rm', '--network', 'none', risk, 'node', '--test', timeout=90)
         # Before touching New API, verify the reader's actual access to the audit view.
         docker('run','--rm','--network',self.c['sub_network'],'-e','READER_PW',
                '-e','SF_PG_DATABASE='+self.c['pg_database'],'-e','SF_PG_HOST='+self.c['pg_host'],
-               '-e','SF_PG_PORT='+str(self.c['pg_port']),risk,'node','ops/check.mjs','db',
+               '-e','SF_PG_PORT='+str(self.c['pg_port']),risk,'node','ops/check.mjs','resolver',
                env={**os.environ,'READER_PW':self.c['secrets']['READER_PW']})
         self.compose(version,'config','--quiet')
         if not self.state['active']:
@@ -445,10 +464,12 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         selected = [name for name in changes if name in target and name in (self.service,'risk')]
         require(selected, 'No applicable services')
         self.compose(v,'up','-d','--no-build','--no-deps','--pull','never',*selected,timeout=300)
-        self.health(v)
-        # Remove only explicitly retired services of this project, never unrelated orphans.
         pending = load(self.pending)
         other = pending['active'] if pending['candidate']==v else pending['candidate']
+        # First activation must prove full coverage. Later releases also compare
+        # individual bindings before and after the switch in production_pull.
+        self.health(v,require_full_routes=not feed_enabled(images(other)))
+        # Remove only explicitly retired services of this project, never unrelated orphans.
         if other:
             prior = load(STORE/other/'overlay.json')['services']
             retired = [k for k in ('guard','sf-trace') if k in prior and k not in target]
@@ -488,6 +509,8 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         before, after = images(old), images(v)
         if after:
             require(after.get('native_trace'), 'Cannot select a legacy proxy release')
+        require(feed_enabled(after), 'Refusing deployment with stale static routes')
+        require(after['route_env'] == route_environment(self.c), 'Selected deployment does not match settings')
         changes = changed_services(self.service, before, after)
         require(changes, 'No service changes to activate')
         require(not risk_only or changes == ['risk'], 'Unexpected non-risk changes')
@@ -551,6 +574,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         if cmd=='rollback':
             prev=self.state['previous']
             if not prev and active and (STORE/active/'original.json').is_file():
+                require(not feed_enabled(images(active)), 'No compatible dynamic rollback')
                 self.mysql_backup()
                 self.backup(active)
                 save(self.pending,dict(identity=self.identity,active=None,previous=None,candidate=active))
@@ -629,6 +653,7 @@ def main():
         sample=load(OPS/'settings.example.json')
         for k in ('SF_RISK_SECRET','READER_PW'):
             sample['secrets'][k]=secrets.token_urlsafe(40)
+        sample['secrets']['SF_ROUTE_KEY']=secrets.token_hex(32)
         with CONFIG.open('x') as out:
             json.dump(sample,out,indent=2)
         print('Edit the private file before installation:',CONFIG)

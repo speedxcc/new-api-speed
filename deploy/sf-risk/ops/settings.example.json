@@ -15,13 +15,12 @@
   "pg_container": "",
   "pg_owner": "",
   "operator": "riskoperator",
-  "channels": [],
-  "shared_user_id": 0,
-  "shared_key_id": 0,
+  "route_mode": "dynamic",
   "targets": "",
   "direct_channels_ready": false,
   "secrets": {
     "SF_RISK_SECRET": "",
+    "SF_ROUTE_KEY": "",
     "READER_PW": "",
     "OPERATOR_PW": ""
   }

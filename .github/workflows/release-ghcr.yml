@@ -73,7 +73,14 @@ jobs:
       - name: Package deployment tools
         run: |
           git archive --format=tar.gz -o "$RUNNER_TEMP/speedfaster-ops.tar.gz" HEAD \
-            scripts/deploy-risk.sh deploy/sf-risk/events.sql deploy/sf-risk/ops
+            scripts/deploy-risk.sh deploy/sf-risk/events.sql deploy/sf-risk/ops \
+            ':(exclude)deploy/sf-risk/ops/test_deploy.py' ':(exclude)deploy/sf-risk/ops/README.md'
+          git archive --format=tar.gz -o "$RUNNER_TEMP/speedfaster-lab.tar.gz" HEAD services/sf-risk/lab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speedfaster-lab-${{ env.RC }}
+          path: ${{ runner.temp }}/speedfaster-lab.tar.gz
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: speedfaster-ops-${{ env.RC }}

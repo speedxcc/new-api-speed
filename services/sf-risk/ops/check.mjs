@@ -6,13 +6,21 @@ import {DatabaseSync} from 'node:sqlite'
 const env=process.env
 const step=process.argv[2]
 async function check(){
-  if(step==='db'){
+  if(step==='db'||step==='resolver'){
     const db=new pg.Client(readerConfig())
     await db.connect()
     try{
       const result=await db.query("SELECT current_setting('transaction_read_only') AS ro, current_user AS who")
       if(result.rows[0].ro!=='on'||result.rows[0].who!=='risk_reader')throw Error()
       await db.query('SELECT trace,source,model,event_time,api_key_id,user_id,occurred_at FROM sf_block_events LIMIT 0')
+      if(step==='resolver'){
+        const {rows}=await db.query(`SELECT
+          has_any_column_privilege(current_user,'public.api_keys','SELECT') OR
+          has_any_column_privilege(current_user,'sf_routes.config','SELECT') OR
+          has_any_column_privilege(current_user,'public.content_moderation_logs','SELECT') AS unsafe`)
+        if(rows[0].unsafe!==false)throw Error()
+        await db.query('SELECT pos,kid,uid,expires FROM sf_routes.resolve(ARRAY[]::text[])')
+      }
     }finally{await db.end()}
     return
   }

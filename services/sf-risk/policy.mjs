@@ -27,7 +27,12 @@ export function match(event,page,channels,now){
   return 'matched'
 }
 
-export function eligible(user,targets){
-  return user && user.role===1 && Number.isSafeInteger(user.id) &&
-    targets.has(user.id) && user.username===targets.get(user.id) && !user.deleted_at
+export function inScope(p,uid){
+  return Number.isSafeInteger(uid)&&uid>0&&!p.exemptUsers?.includes(uid)&&
+    (p.scope==='all'||p.users.includes(uid))
+}
+
+export function eligible(user,id,name,status){
+  return Number.isSafeInteger(id)&&id>0&&user?.id===id&&user.role===1&&
+    user.status===status&&!user.deleted_at&&typeof name==='string'&&!!name.trim()&&user.username===name
 }

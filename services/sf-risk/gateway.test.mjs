@@ -36,3 +36,8 @@ test('one operator session across concurrent lookups, rotation and shutdown', as
   await logout()
   assert.deepEqual(calls,['user/login','log/','user/auth/refresh','user/auth/logout'])
 })
+
+test('an empty login rate-limit response retains the HTTP status without the payload',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:429}))
+  await assert.rejects(session(),{message:'api_user_429'})
+})

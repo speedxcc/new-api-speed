@@ -17,9 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { formatNumber } from '@/lib/format'
@@ -41,8 +43,24 @@ function toggle<T>(list: T[], value: T) {
 }
 export function Editor({ policy: p, set, report: r, busy, decide }: Props) {
   const { t } = useTranslation()
+  const [input, setInput] = useState('')
+  const exempt = p.exemptUsers ?? []
+  const id = Number(input)
+  const canAdd =
+    /^[1-9]\d*$/.test(input) &&
+    Number.isSafeInteger(id) &&
+    exempt.length < 500 &&
+    !exempt.includes(id) &&
+    !busy
+  const all = p.scope === 'all'
+  const canSelect = !all || r.targets.some((user) => user.selectable !== false)
   const update = (patch: Partial<Policy>) => {
     set({ ...p, ...patch })
+  }
+  const add = () => {
+    if (!canAdd) return
+    update({ exemptUsers: [...exempt, id] })
+    setInput('')
   }
   return (
     <div className='space-y-4'>
@@ -93,20 +111,93 @@ export function Editor({ policy: p, set, report: r, busy, decide }: Props) {
           <Stages policy={p} set={update} busy={busy} />
         </div>
         <div className='bg-card space-y-3 rounded-xl border p-5'>
-          <h3 className='font-semibold'>{t('Eligible users')}</h3>
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Only listed accounts are eligible. Counts reflect the saved policy.'
+          <div className='flex items-center justify-between gap-3'>
+            <label
+              className='font-semibold'
+              htmlFor={canSelect ? 'risk-all' : undefined}
+            >
+              {t('All regular users')}
+            </label>
+            {canSelect && (
+              <Switch
+                id='risk-all'
+                checked={all}
+                disabled={busy}
+                onCheckedChange={(checked) =>
+                  update({ scope: checked ? 'all' : 'selected' })
+                }
+              />
             )}
+          </div>
+          <p className='text-muted-foreground text-sm'>
+            {all
+              ? t(
+                  'New users are included automatically. Administrators are always exempt.'
+                )
+              : t(
+                  'Only listed accounts are eligible. Counts reflect the saved policy.'
+                )}
           </p>
+          <Field>
+            <FieldLabel htmlFor='risk-exempt'>
+              {t('Exempt user IDs')}
+            </FieldLabel>
+            <div className='flex gap-2'>
+              <Input
+                id='risk-exempt'
+                inputMode='numeric'
+                aria-invalid={!!input && !busy && !canAdd}
+                placeholder={t('User ID')}
+                disabled={busy}
+                value={input}
+                onChange={(e) => setInput(e.target.value.trim())}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    add()
+                  }
+                }}
+              />
+              <Button
+                type='button'
+                variant='outline'
+                disabled={!canAdd}
+                onClick={add}
+              >
+                {t('Add')}
+              </Button>
+            </div>
+            <FieldDescription>
+              {t(
+                'Add up to 500 unique IDs. Exemptions prevent new penalties. Existing suspensions keep their deadlines.'
+              )}
+            </FieldDescription>
+            {exempt.length > 0 && (
+              <div className='flex max-h-40 flex-wrap gap-2 overflow-auto'>
+                {exempt.map((uid) => (
+                  <Button
+                    key={uid}
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    disabled={busy}
+                    onClick={() => update({ exemptUsers: toggle(exempt, uid) })}
+                  >
+                    #{uid} · {t('Remove')}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </Field>
           {r.targets.map((user) => {
+            const selectable = !all && user.selectable !== false
             const hold = r.holds.find((h) => h.uid === user.uid)
             return (
               <div className='space-y-2 border-t pt-4' key={user.uid}>
                 <div className='flex items-center gap-3'>
                   <label
                     className='grow text-sm font-medium'
-                    htmlFor={`user-${user.uid}`}
+                    htmlFor={selectable ? `user-${user.uid}` : undefined}
                   >
                     {user.name} · #{user.uid}
                   </label>
@@ -114,15 +205,17 @@ export function Editor({ policy: p, set, report: r, busy, decide }: Props) {
                     {formatNumber(user.strikes)} /{' '}
                     {formatNumber(r.policy.threshold)}
                   </span>
-                  <Switch
-                    id={`user-${user.uid}`}
-                    aria-label={user.name}
-                    checked={p.users.includes(user.uid)}
-                    disabled={busy}
-                    onCheckedChange={() =>
-                      update({ users: toggle(p.users, user.uid) })
-                    }
-                  />
+                  {selectable && (
+                    <Switch
+                      id={`user-${user.uid}`}
+                      aria-label={user.name}
+                      checked={p.users.includes(user.uid)}
+                      disabled={busy}
+                      onCheckedChange={() =>
+                        update({ users: toggle(p.users, user.uid) })
+                      }
+                    />
+                  )}
                 </div>
                 <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
                   <div

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync} from 'node:fs'
-import {loadPolicy, readPolicy, savePolicy,validate} from './config.mjs'
+import {loadPolicy, readPolicy, savePolicy,validate,policyDigest} from './config.mjs'
 import {startAdmin} from './admin.mjs'
 import {once} from 'node:events'
 
@@ -68,4 +68,43 @@ test('private control endpoint refuses missing or wrong service identity',async(
       assert.equal((await fetch(new URL('/'+path,url),{method,headers:{'x-risk-actor':'1','x-risk-secret':secret}})).status,404)
     }
  }finally{app.close()}
+})
+
+test('local routing evidence needs the service secret and is read-only',async()=>{
+ const secret='a'.repeat(64)
+ const app=startAdmin({secret,routing:()=>({coverage:'ready'}),port:0,host:'127.0.0.1'})
+ await once(app,'listening')
+ try{
+   const url='http://127.0.0.1:'+app.address().port+'/routing'
+   const headers={'x-risk-secret':secret}
+   assert.equal((await fetch(url)).status,403)
+   assert.equal((await fetch(url,{headers:{'x-risk-secret':'b'.repeat(64)}})).status,403)
+   assert.equal((await fetch(url,{headers,method:'PUT'})).status,403)
+   assert.deepEqual(await (await fetch(url,{headers})).json(),{coverage:'ready'})
+ }finally{app.close()}
+})
+
+test('scope migration, exemptions and policy evidence survive legacy edits',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'sf-policy-'))
+  const path=join(dir,'policy.json')
+  try{
+    const first=loadPolicy({...original,enabled:false},allowed,path)
+    assert.equal(first.scope,'all')
+    assert.deepEqual(first.users,[])
+    assert.deepEqual(first.exemptUsers,[])
+    assert.equal(validate(valid,allowed).scope,'selected')
+    const saved=savePolicy({...first,enabled:true,exemptUsers:[42]},allowed,1,path)
+    assert.equal(policyDigest(readPolicy(path),allowed),policyDigest(saved,allowed))
+    for(const diff of [{enabled:false},{version:3},{threshold:6},{exemptUsers:[]}]){
+      assert.notEqual(policyDigest({...saved,...diff},allowed),policyDigest(saved,allowed))
+    }
+    const edited=savePolicy({...valid,users:[],version:saved.version,hours:2},allowed,1,path)
+    assert.equal(edited.scope,'all')
+    assert.deepEqual(edited.exemptUsers,[42])
+    assert.deepEqual(edited.history[0].edited,['hours'])
+    for(const diff of [{scope:'typo'},{scope:'selected'},...[null,0,[-1],[0],[1.5],[1,1],['3'],[2**53],
+      Array.from({length:501},(_,i)=>i+1)].map(exemptUsers=>({exemptUsers}))]){
+      assert.throws(()=>validate({...saved,...diff},allowed),/invalid_policy/)
+    }
+  }finally{unlinkSync(path);rmdirSync(dir)}
 })

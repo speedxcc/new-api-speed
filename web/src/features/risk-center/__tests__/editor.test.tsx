@@ -121,6 +121,8 @@ test('drafting a legacy policy keeps graduated penalties off and preserves its v
   } as Policy)
   expect(result).toEqual({
     ...legacy,
+    scope: 'selected',
+    exemptUsers: [],
     tiered: false,
     temporaryAt: 2,
     minutes: 1440,
@@ -168,4 +170,45 @@ test('management uses the confirmed case reference and filters users', async () 
   })
   await user.type(screen.getByRole('textbox'), 'unrelated')
   expect(screen.queryByText('riskcase')).not.toBeInTheDocument()
+})
+
+test('all regular users need no targets and exemptions require unique positive IDs', async () => {
+  const all = { ...policy, scope: 'all' as const, users: [] }
+  expect(valid(all)).toBe(true)
+  for (const exemptUsers of [
+    [0],
+    [-1],
+    [1.5],
+    [4, 4],
+    [2 ** 53],
+    Array.from({ length: 501 }, (_, i) => i + 1),
+  ]) {
+    expect(valid({ ...all, exemptUsers })).toBe(false)
+  }
+  const user = mount()
+  await user.click(screen.getByRole('switch', { name: 'All regular users' }))
+  expect(
+    screen.queryByRole('switch', { name: /riskcase/ })
+  ).not.toBeInTheDocument()
+  const input = screen.getByLabelText('Exempt user IDs')
+  const add = screen.getByRole('button', { name: 'Add' })
+  await user.type(input, '15')
+  await user.click(add)
+  await user.type(input, '15')
+  expect(add).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: /#15 · Remove/ }))
+  expect(add).toBeEnabled()
+})
+test('an exemption disables new bans even in all-user mode', () => {
+  render(
+    <Suspensions
+      r={{
+        ...report,
+        policy: { ...policy, scope: 'all', users: [], exemptUsers: [15] },
+      }}
+      busy={false}
+      decide={() => {}}
+    />
+  )
+  expect(screen.getByRole('button', { name: 'Disable user' })).toBeDisabled()
 })
