@@ -21,6 +21,7 @@ EXTRAS = ['guard', 'sf-trace', 'risk']
 CONFIG = Path(os.getenv('SF_RISK_CONFIG', '/etc/speedfaster/settings.json')).resolve()
 STORE = CONFIG.parent / 'deployments'
 DOCKER = ['docker']
+SWITCH_CHECKPOINT = True
 VAR = ('SF_RISK_SECRET', 'READER_PW', 'OPERATOR_PW')
 
 
@@ -41,6 +42,14 @@ def docker(*args, **kw):
     return run(*DOCKER, *args, **kw)
 
 
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def save(path, value):
     tmp = path.with_name(path.name + '.tmp-' + secrets.token_hex(4))
     with tmp.open('x') as f:
@@ -48,6 +57,7 @@ def save(path, value):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp,path)
+    sync_dir(path.parent)
 
 
 def load(path):
@@ -332,7 +342,13 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         print('Healthy:',v,flush=True)
 
     def mysql_backup(self):
-        run('bash',OPS/'server.sh','mysql-backup',timeout=3600)
+        output = run('bash', OPS/'server.sh', 'mysql-backup', capture=True, timeout=3600)
+        path = Path(output.rpartition('\n')[2])
+        require(path.parent == Path(self.c['compose']).parent/'backups'
+                and path.match('new-api_*.sql.gz') and path.is_file() and not path.is_symlink(),
+                'Invalid MySQL backup')
+        print('Backup:', path, flush=True)
+        return path
 
     def backup(self,v):
         require(v,'No active risk release')
@@ -344,27 +360,31 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         def execute(*args,**kw):
             return self.compose(v,'exec','-T','risk',*args,**kw)
         folder='/state/'+token
-        execute('node','ops/backup.mjs',folder)
         try:
+            execute('node','ops/backup.mjs',folder,timeout=900)
             with tmp.open('xb') as f:
-                execute('tar','-czf','-','-C',folder,'events.sqlite','settings.json',stdout=f)
+                execute('tar','-czf','-','-C',folder,'events.sqlite','settings.json',stdout=f,timeout=900)
+                f.flush()
+                os.fsync(f.fileno())
             with tarfile.open(tmp) as archive:
-                require(set(archive.getnames())=={'events.sqlite','settings.json'},'Incomplete backup')
+                require(sorted(archive.getnames())==['events.sqlite','settings.json'],'Incomplete backup')
                 for item in archive:
                     require(item.isreg() and item.size>0,'Invalid backup')
                     with archive.extractfile(item) as stream:
                         while stream.read(1<<20):
                             pass
             os.replace(tmp,path)
+            sync_dir(dest)
             # Only prune complete snapshots created by this tool.
             snapshots=sorted(dest.glob('*-snapshot-*.tar.gz'))
             for older in snapshots[:-14]:
                 if re.fullmatch(r'\d{8}T\d{6}Z-[0-9a-f]{12}-[0-9a-f]{8}-snapshot-[0-9a-f]{16}\.tar\.gz',older.name):
                     older.unlink()
             print('Backup:',path,flush=True)
+            return path
         finally:
-            execute('node','-e',"require('fs').rmSync(process.argv[1],{recursive:true})",folder)
             tmp.unlink(missing_ok=True)
+            execute('node','-e',"require('fs').rmSync(process.argv[1],{recursive:true,force:true})",folder,timeout=60)
 
     def verify_active(self, active, current, old_image):
         if not current:
@@ -500,9 +520,10 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         old.pop('candidate')
         save(self.current,old)
         self.pending.unlink()
+        sync_dir(self.pending.parent)
         print('Previous configuration restored')
 
-    def switch(self, v, risk_only=False):
+    def switch(self, v, risk_only=False, *, before_activate=None):
         if v is None:
             return
         old = self.state['active']
@@ -514,14 +535,24 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         changes = changed_services(self.service, before, after)
         require(changes, 'No service changes to activate')
         require(not risk_only or changes == ['risk'], 'Unexpected non-risk changes')
-        if self.service in changes:
-            self.mysql_backup()
-        if old:
-            self.backup(old)
+        ticket = {**self.state, 'candidate': v, 'services': changes}
+        if before_activate is not None:
+            # Always produce fresh rolling snapshots. Production archives these same files
+            # and commits the verified journal before we create pending or change services.
+            require(old and not self.pending.exists() and load(self.current) == self.state,
+                    'Deployment state changed before checkpoint')
+            before_activate(ticket, self.mysql_backup(), self.backup(old))
+            require(not self.pending.exists() and load(self.current) == self.state,
+                    'Deployment state changed during checkpoint')
+        else:
+            if self.service in changes:
+                self.mysql_backup()
+            if old:
+                self.backup(old)
         previous_risk = self.state.get('risk_previous')
         if 'risk' in changes:
             previous_risk = old if before and after and before['ref'] == after['ref'] and before.get('contract') == after.get('contract') == CONTRACT else None
-        save(self.pending, {**self.state, 'candidate': v, 'services': changes})
+        save(self.pending, ticket)
         try:
             self.activate(v, changes)
             previous = old if before and before.get('native_trace') else None
@@ -532,6 +563,7 @@ CREATE ROLE risk_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
             print('Activation failed; restoring previous release', file=sys.stderr)
             self.recover()
             raise
+        sync_dir(self.pending.parent)
         print('Active:', v)
 
     def execute(self,cmd,revision=None,risk_only=False):

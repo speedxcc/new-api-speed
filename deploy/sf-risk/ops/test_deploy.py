@@ -1,11 +1,17 @@
 """Offline checks. No Docker, network, live config or production file reads."""
+import fcntl
+import gzip
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import deploy
+import mysql_snapshot
 
 
 class DeploymentTests(unittest.TestCase):
@@ -168,6 +174,85 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'state'):
                 deploy.resolve_images(self.c, pair, current, True)
             docker.assert_called_once_with('pull', '--quiet', 'ghcr.io/speedxcc/sf-risk@' + pair['risk']['digest'], timeout=1200)
+
+    def test_mysql_stream_and_rotation_only_touch_owned_files(self):
+        root = self.path.resolve()/"backup dir"
+        root.mkdir()
+        manual = root/"new-api_keep me.sql.gz"
+        manual.write_bytes(b"manual")
+        link = root/"new-api_20260101_010101_000000001.sql.gz"
+        link.symlink_to(manual)
+        command = [sys.executable, '-c', 'print("SELECT 1;")']
+        for _ in range(3):
+            path = mysql_snapshot.snapshot(root, 2, command)
+        with gzip.open(path) as f:
+            self.assertEqual(f.read(), b"SELECT 1;\n")
+        self.assertEqual(len(list(root.iterdir())), 4)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(manual.read_bytes(), b"manual")
+
+    def test_mysql_dump_error_never_publishes_or_prunes(self):
+        root = self.path.resolve()/"backups"
+        ok = mysql_snapshot.snapshot(root, 1, [sys.executable, '-c', 'print("original")'])
+        for body in ['pass', 'print("partial"); raise SystemExit(3)']:
+            with self.assertRaises(RuntimeError):
+                mysql_snapshot.snapshot(root, 1, [sys.executable, '-c', body])
+        with patch.object(mysql_snapshot, "RESERVE", 2**60), self.assertRaises(OSError):
+            mysql_snapshot.snapshot(root, 1, ['never-run'])
+        self.assertEqual(list(root.iterdir()), [ok])
+
+    def test_server_sh_backup_restore_and_lock(self):
+        root = self.path.resolve()
+        config = root/'settings.json'
+        config.write_text(json.dumps(dict(compose=str(root/'docker-compose.yml'), project='fixture')))
+        fake = root/'docker'
+        fake.write_text("""#!/bin/bash
+case " $* " in
+  *' mysql-client mysqldump '*) echo 'select 1;' ;;
+  *' mysql-client mysql '*) cat > imported.sql ;;
+  *) exit 3 ;;
+esac
+""")
+        fake.chmod(0o700)
+        env = dict(os.environ, SF_BACKUP_GIT="0", SF_REPO=str(deploy.ROOT),
+                   SF_RISK_CONFIG=str(config), PATH=str(root)+":"+os.environ['PATH'])
+
+        def run(*args):
+            return subprocess.run(["bash", deploy.OPS/"server.sh", *args], env=env,
+                                  capture_output=True, text=True, timeout=10)
+
+        backup = run("mysql-backup")
+        self.assertEqual(backup.returncode, 0, backup.stderr)
+        file = Path(backup.stdout.strip())
+        state = root/'deployments'
+        state.mkdir()
+        with (state/'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertNotEqual(run("restore", file).returncode, 0)
+        (state/'pending.json').touch()
+        self.assertNotEqual(run("restore", file).returncode, 0)
+        self.assertFalse((root/"imported.sql").exists())
+        (state/'pending.json').unlink()
+        restored = run("restore", file)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual((root/"imported.sql").read_text(), "select 1;\n")
+
+    def test_mysql_backup_reports_only_the_scoped_snapshot(self):
+        self.c['compose'] = str(self.path/'docker-compose.yml')
+        backup = self.path/'backups/new-api_123.sql.gz'
+        backup.parent.mkdir()
+        backup.write_bytes(b'fixture')
+        link = backup.with_name('new-api_link.sql.gz')
+        link.symlink_to(backup)
+        with patch.object(deploy, 'STORE', self.path), patch.object(deploy, 'docker', return_value='unix:///test'), \
+                patch.dict(deploy.os.environ, {'DOCKER_HOST': ''}), patch.object(deploy, 'run') as run:
+            tool = deploy.Deploy(self.c)
+            run.return_value = str(backup)
+            self.assertEqual(tool.mysql_backup(), backup)
+            for invalid in ('', str(link), str(backup.parent/'missing.sql.gz'), str(self.path/'new-api_123.sql.gz')):
+                run.return_value = invalid
+                with self.assertRaisesRegex(RuntimeError, 'Invalid MySQL backup'):
+                    tool.mysql_backup()
 
     def test_failed_partial_rollout_only_restores_worker(self):
         before = dict(app_id='a', risk_id='r1', native_trace=True, route_env=deploy.route_environment(self.c), contract=deploy.CONTRACT, ref='main')

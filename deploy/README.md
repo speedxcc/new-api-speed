@@ -1,55 +1,33 @@
-# 服务器部署(new-api + Watchtower 自动更新)
+# new-api 服务器部署
 
-New API 与 sf-risk Worker 联合更新见 [SpeedFaster 单机部署说明](sf-risk/ops/README.md)。启用联合更新时，请勿同时使用下方独立镜像更新任务。
+## SpeedFaster 生产站点
 
-以下仅作旧式独立部署参考。当前分支的 main 构建只更新预发布渠道，稳定标签需单独批准。风控联合部署禁用 Watchtower 单独替换组件。
+生产站点使用 [New API 和 sf-risk 联合部署](sf-risk/ops/README.md)。运维仓库的 [RELEASE.md](https://github.com/speedxcc/speedfaster-ops/blob/develop/RELEASE.md) 维护安装、暂停、核验、故障恢复和回滚步骤。
 
-## 首次部署
+1. 业务仓库推送到 `develop` 后，Actions 对照最近成功候选计算累计变更，按需测试和构建。通过后发布开发候选，更新 `dev` 和 `risk-dev`。
+2. N100 验证工具包、镜像和来源，更新测试栈。六项验收通过后自动上报并发起同仓 `develop → main` PR。
+3. 负责人确认最新提交的验收结果、PR 检查和上一个生产基线后，选择 **Create a merge commit**。这会触发主干晋级，复用已验收的两个组件摘要，最后更新 `auto-approved`。
+4. VPS 的 `sf-production-pull.timer` 复核来源和版本，备份后按需切换。查看 `sf-production-pull.service` 日志，确认 `Observed healthy` 或符合条件的 `Accepted without restart`，再核对实际容器。运维脚本另行安装。
+
+旧的 `scripts/update-vps.sh` 只向已安装的生产拉取器转发以下只读命令。无参数、传标签、`poll` 或其他写操作都会报错退出。旧定时任务应停用。生产禁止同时使用 Watchtower 或用单镜像标签覆盖 Compose。
 
 ```bash
-# 1. 上服务器建目录,放入 docker-compose.server.yml
-mkdir -p /opt/new-api && cd /opt/new-api
-# (把 docker-compose.server.yml 传到这里)
+bash scripts/update-vps.sh status
+bash scripts/update-vps.sh healthcheck
+bash scripts/update-vps.sh preflight
+bash scripts/update-vps.sh check-tools  # 需要新版运维拉取器
+```
 
-# 2. 镜像私有时(GHCR package 未设 public)先登录:
-#    需要一个有 read:packages 权限的 GitHub PAT
-docker login ghcr.io -u speedxcc -p <GITHUB_PAT>
+手动维护和回滚使用已安装的受管入口及对应的运维手册。原 `--with-risk` 的维护功能由 `scripts/deploy-risk.sh` 提供。生产操作前应先暂停轮询并检查事务和 pending。
 
-# 3. 启动(new-api + watchtower)
+## 独立部署参考（new-api + Watchtower 自动更新）
+
+[旧版独立 Compose 示例](docker-compose.server.yml) 仅适用于单独运行 New API 的环境，不包含 Worker、双镜像核验或生产回滚保护。将文件放入独立目录，按需配置数据卷和端口。私有包使用 `docker login ghcr.io -u speedxcc` 交互登录，并按示例配置 Watchtower 的只读凭据挂载。
+
+```bash
 docker compose -f docker-compose.server.yml up -d
-
-# 4. 验证
-curl http://127.0.0.1:3000/api/status
-docker logs -f watchtower   # 等它第一次检查镜像
+curl -fsS http://127.0.0.1:3000/api/status
+docker logs -f watchtower
 ```
 
-## 日常更新(全自动)
-
-本地流水线(`/sync-upstream` skill 或手动)push 到 main →
-GitHub Actions 构建镜像推 GHCR → 服务器 Watchtower 5 分钟内自动拉取重启。
-**服务器侧无需任何操作。**
-
-## 回滚
-
-每个镜像都带 `:sha-<7位哈希>` 标签,回滚 = 换回旧标签:
-
-```bash
-docker tag ghcr.io/speedxcc/new-api-speed:sha-abc1234 new-api-rollback
-# 编辑 compose 把 image 换成 sha-abc1234 标签( Watchtower 对非 latest 标签不会自动更新)
-docker compose -f docker-compose.server.yml up -d
-```
-
-恢复自动更新时把 image 改回 `:latest` 即可。
-
-## 查看当前版本
-
-```bash
-docker inspect new-api --format '{{.Config.Image}} {{.Image}}'
-# 或在 new-api 管理后台「系统设置→关于」看版本号
-```
-
-## 常见问题
-
-- **Watchtower 不更新**:确认 new-api 容器带 `com.centurylinklabs.watchtower.enable=true` 标签,且 `WATCHTOWER_LABEL_ENABLE=true`;私有镜像还要挂载 `/root/.docker/config.json:/config.json:ro`。
-- **拉镜像慢/失败**:GHCR 偶发限流,等下一轮(5 分钟)自动重试;`docker logs watchtower` 看原因。
-- **数据安全**:sqlite 数据在 `./data` 目录,升级不动它;数据库迁移由 new-api 启动时自动完成。
+独立部署需要回退时，先停用该服务的 Watchtower 自动更新，核对数据迁移兼容性和备份，再将 `image` 固定到已验证的 `ghcr.io/speedxcc/new-api-speed@sha256:<应用摘要>`，只重建该服务。应用摘要取自旧候选的 `app.digest`。

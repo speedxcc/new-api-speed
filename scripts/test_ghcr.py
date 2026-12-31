@@ -174,6 +174,7 @@ class ReleaseTests(unittest.TestCase):
                 (['services/sf-risk/worker.mjs'], {'risk'}),
                 (['web/src/app.tsx'], {'app'}),
                 (['deploy/sf-risk/ops/deploy.py'], {'tools'}),
+                (['scripts/update-vps.sh'], {'tools'}),
                 (['services/sf-risk/admin.mjs', 'controller/user.go'], {'app', 'risk'}),
                 (['controller/risk_center.go'], {'app', 'risk'}),
                 (['deploy/sf-risk/ops/contract.json'], {'app', 'risk'}),
@@ -322,6 +323,47 @@ class ReleaseTests(unittest.TestCase):
                 item.write_text('runtime')
                 self.assertNotEqual(release.tools_hash(base), old)
                 item.unlink()
+
+    def test_tools_archive_uses_committed_runtime_files_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            archive = base/'tools.tar.gz'
+            ops = base/'deploy/sf-risk/ops'
+            ops.mkdir(parents=True)
+            (base/'scripts').mkdir()
+            (base/'scripts/deploy-risk.sh').touch()
+            (ops.parent/'events.sql').touch()
+            (ops/'deploy.py').write_text('runtime')
+            (ops/'README.md').write_text('documentation')
+            (ops/'test_deploy.py').write_text('tests')
+            subprocess.run(['git', 'init', '-q'], cwd=base, check=True)
+            subprocess.run(['git', 'add', '.'], cwd=base, check=True)
+            subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@test.invalid',
+                            'commit', '-qm', 'fixture'], cwd=base, check=True)
+            release.package_tools(base, archive)
+            with release.tarfile.open(archive) as tar:
+                self.assertEqual({m.name for m in tar if m.isfile()},
+                                 {'scripts/deploy-risk.sh', 'deploy/sf-risk/events.sql', 'deploy/sf-risk/ops/deploy.py'})
+            (ops/'deploy.py').write_text('local edit')
+            with self.assertRaisesRegex(SystemExit, 'differs'):
+                release.package_tools(base, archive)
+
+    def test_vps_compatibility_entry_only_forwards_read_only_checks(self):
+        script = Path(__file__).resolve().parents[1] / 'scripts/update-vps.sh'
+        # Use a private stub in place of the host interpreter. Never invoke the VPS puller.
+        source = script.read_text().replace('/usr/bin/python3', 'echo')
+        with tempfile.TemporaryDirectory() as tmp:
+            def invoke(*args):
+                return subprocess.run(['bash', '-c', source, 'update-vps.sh', *args], cwd=tmp,
+                                      env={'PATH': '/usr/bin:/bin'}, capture_output=True, text=True)
+            for cmd in ('status', 'healthcheck', 'preflight', 'check-tools'):
+                result = invoke(cmd)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout.strip(), '-B /opt/speedfaster/production-pull/production_pull.py ' + cmd)
+            for args in ([], ['latest'], ['poll'], ['status', 'poll'], ['--with-risk'], ['--with-risk', 'update']):
+                result = invoke(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, '')
 
     def test_only_regular_lab_sql_is_exempt(self):
         for path,mode,allowed in [('services/sf-risk/lab/routes.sql','100644',True),

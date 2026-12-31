@@ -8,12 +8,15 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections import Counter
 
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/sf-risk/ops'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghcr_history
 from release_manifest import (ANNOTATION, CONTRACT, DEV, DIGEST, MAIN, REPO, SHA,
                               DEV_TAGS, STABLE_TAGS,
                               decode_index, validate, verify_component)
@@ -59,7 +62,7 @@ def classify(paths):
                               'controller/risk_center', 'router/api-router', 'deploy/sf-risk/events.sql',
                               'deploy/sf-risk/ops/contract.json')):
             builds.update(('app', 'risk'))
-        elif path.startswith(('deploy/sf-risk/', 'scripts/deploy-risk.sh')):
+        elif path.startswith(('deploy/sf-risk/', 'scripts/deploy-risk.sh')) or path == 'scripts/update-vps.sh':
             builds.add('tools')
         elif path.startswith(('web/', 'controller/', 'router/', 'relay/', 'model/', 'service/',
                               'common/', 'middleware/', 'pkg/', 'setting/', 'pluginkit/',
@@ -254,6 +257,7 @@ def summary(data, title):
         for image, key in [(APP, 'app'), (RISK, 'risk')]:
             print('-', image + '@' + data[key]['digest'], 'from', data[key]['revision'], file=out)
         print('- Tools speedfaster-ops-' + data.get('source', data)['candidate'], file=out)
+        print('- Deployment tools SHA-256', data['tools'], file=out)
         if data.get('e2e') == 'n100-native-v1':
             print('- N100 will report six checks to the SpeedFaster / N100 E2E commit status after deployment.', file=out)
 
@@ -289,18 +293,38 @@ OWNER = 'speedxcc'
 DEV_CHECK = 'SpeedFaster / N100 E2E'
 
 
-def tools_hash(base=None):
-    base = base or Path(__file__).resolve().parents[1]
+def tool_files(base):
     files = [base / 'scripts/deploy-risk.sh', base / 'deploy/sf-risk/events.sql']
     ops = base / 'deploy/sf-risk/ops'
     excluded = {'README.md', 'test_deploy.py'}
     files.extend(sorted((p for p in ops.rglob('*') if p.is_file() and '__pycache__' not in p.parts
                          and p.relative_to(ops).as_posix() not in excluded), key=lambda p: p.relative_to(ops).as_posix()))
-    h = hashlib.sha256()
     for p in files:
         require(p.resolve() == p, 'Unexpected deployment tool path')
+    return files
+
+
+def tools_hash(base=None):
+    base = base or Path(__file__).resolve().parents[1]
+    h = hashlib.sha256()
+    for p in tool_files(base):
         h.update(p.relative_to(base).as_posix().encode() + b'\0' + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
+
+
+def package_tools(base, output):
+    """Use the same inputs as the N100/VPS pin. Only ship committed bytes."""
+    files = {p.relative_to(base).as_posix(): p for p in tool_files(base)}
+    subprocess.run(['git', '--literal-pathspecs', 'archive', '--format=tar.gz', '-o', output,
+                    'HEAD', '--', *files], cwd=base, check=True)
+    with tarfile.open(output, 'r:gz') as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            require(member.isfile() and member.name in files, 'Unexpected deployment archive entry')
+            require(archive.extractfile(member).read() == files.pop(member.name).read_bytes(),
+                    'Deployment archive differs from checkout')
+    require(not files, 'Incomplete deployment archive')
 
 
 def current_status(sha, context):
@@ -331,18 +355,6 @@ def verify_pr_ci(runs, pr, before):
             and run['updated_at'] <= pr['merged_at'], 'Successful pre-merge PR CI required')
 
 
-# PR #5 failed before promotion. Review the cumulative diff from the last
-# deployed tree without changing the actual Git parent in the manifest.
-PR5_MERGE = 'e2ad09dac8ea805d7e3dea6b4cbf41f434d4bd55'
-PR4_MERGE = '778ef1e9b77a0db1c82bdce360d979f983fee806'
-
-# Exact regular-file transitions only. FrontendAddress adds a default and
-# validation to the existing options map. A different edit needs a fresh review.
-REVIEWED_OPTIONS = {
-    ('5673de20698697ce9b930eefd7bfa514fd515bb8', 'bd323803e4a64b43742dec866f3d85f8804f8811'),
-}
-
-
 def review_changes(before, sha, *, source=None):
     require(re.fullmatch(SHA, before) and re.fullmatch(SHA, sha), 'Invalid release range')
     # GitHub's test merge and the owner's merge have different SHAs. Both
@@ -353,8 +365,9 @@ def review_changes(before, sha, *, source=None):
                 and read('git', 'rev-parse', sha + '^{tree}') == read('git', 'rev-parse', source + '^{tree}'),
                 'Use Create a merge commit with the tested tree')
     issues = []
-    if before == PR5_MERGE:
-        issues.extend(review_range(PR4_MERGE, sha))
+    cumulative = ghcr_history.CUMULATIVE_BASES.get(before)
+    if cumulative:
+        issues.extend(review_range(cumulative, sha))
     # Check the PR itself too, even if it reverts a change from the failed release.
     issues.extend(review_range(before, sha))
     if not issues:
@@ -364,7 +377,7 @@ def review_changes(before, sha, *, source=None):
     counts = Counter(kind for kind, _ in issues)
     messages = [message for _, message in issues]
     # Never apply a single-release override to the historical cumulative review.
-    if set(counts) == {'model'} and source and before != PR5_MERGE:
+    if set(counts) == {'model'} and source and not cumulative:
         expected = f'{before}:{source}'
         if ENV.get('MODEL_REVIEW_OVERRIDE') == expected:
             print(f'MODEL_REVIEW_OVERRIDE matched {expected} ({len(issues)} files)')
@@ -465,8 +478,7 @@ def review_range(base, sha):
                     if doc or p.endswith('_test.go'):
                         continue
                     if p == 'model/option.go':
-                        if base == PR4_MERGE and any(
-                                entries == [f'100644 blob {blob}\t{p}' for blob in pair] for pair in REVIEWED_OPTIONS):
+                        if ghcr_history.reviewed_option(base, entries):
                             continue
                         if all(entries) and option_defaults_only(base, sha):
                             continue
@@ -574,6 +586,8 @@ def main(command):
     if command == 'promote-pair':
         return promote_pair(ref, sha)
     require(ref == DEV and ENV['GITHUB_EVENT_NAME'] == 'push', 'Only develop pushes may build')
+    if command == 'package-tools':
+        return package_tools(Path(__file__).resolve().parents[1], Path(ENV['RUNNER_TEMP']) / 'speedfaster-ops.tar.gz')
     require(command in ('plan', 'publish', 'candidate'), 'Unknown command')
     return {'plan': plan, 'publish': publish, 'candidate': candidate}[command](ref, sha)
 
