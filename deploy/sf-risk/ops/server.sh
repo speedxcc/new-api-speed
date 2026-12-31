@@ -24,32 +24,22 @@ die() { log "ERROR: $*"; exit 1; }
 dc()  { docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"; }
 
 # Read MySQL's existing container secret without putting it on the host command line.
-mysql_exec() {
-    dc exec -T mysql sh -ec '
+mysql_client=(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" exec -T mysql sh -ec '
         if [ -n "${MYSQL_ROOT_PASSWORD_FILE:-}" ]; then
             MYSQL_ROOT_PASSWORD=$(cat "$MYSQL_ROOT_PASSWORD_FILE")
         fi
         export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?No MySQL root password in container}"
         exec "$@"
-    ' mysql-client "$@"
-}
+    ' mysql-client)
+mysql_exec() { "${mysql_client[@]}" "$@"; }
 
 # ---------- 数据库备份 ----------
 db_backup() {
-    mkdir -p "$BACKUP_DIR"
-    local ts f
-    ts=$(date +%Y%m%d_%H%M%S_%N)
-    f="$BACKUP_DIR/${MYSQL_DB}_${ts}.sql.gz"
-    log "备份数据库 -> $f"
-    mysql_exec mysqldump -uroot --no-tablespaces \
-        --single-transaction --routines --triggers "$MYSQL_DB" </dev/null \
-        | gzip > "$f.partial" || die "数据库备份失败"
-    gzip -t "$f.partial" || die "备份校验失败"
-    mv "$f.partial" "$f"
+    local f
+    f=$(python3 -IB "$SF_REPO/deploy/sf-risk/ops/mysql_snapshot.py" "$BACKUP_DIR" "$KEEP_BACKUPS" \
+        "${mysql_client[@]}" mysqldump -uroot --no-tablespaces --single-transaction \
+        --routines --triggers --events "$MYSQL_DB") || die "数据库备份失败"
     log "备份完成 ($(du -h "$f" | cut -f1))"
-    # 只保留最近 KEEP_BACKUPS 份
-    ls -1t "$BACKUP_DIR"/${MYSQL_DB}_*.sql.gz 2>/dev/null \
-        | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
     if [[ "${SF_BACKUP_GIT:-0}" == 1 ]]; then git_push_backup; fi
     echo "$f"
 }
@@ -150,9 +140,19 @@ do_rollback() {
 # ---------- 恢复数据库 ----------
 do_restore() {
     local f="$1"
-    [ -f "$f" ] || die "备份文件不存在: $f"
-    gzip -t "$f" || die "损坏的备份"
+    [ -f "$f" ] && [ ! -L "$f" ] || die "需要普通备份文件"
+    # Share the Python deployer's lock for the entire snapshot and import.
+    mkdir -p "$STATE_DIR"
+    exec 9>> "$STATE_DIR/lock"
+    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' || die "部署或备份任务正在运行"
+    [ ! -e "$STATE_DIR/pending.json" ] || die "存在未完成的部署"
+    if [[ "$STATE_DIR" == /etc/speedfaster/deployments ]]; then
+        local release=/var/lib/speedfaster-release
+        [[ ! -e "$release/transaction.json" && ! -e "$release/ops-update-pending" ]] || die "生产事务尚未完成"
+        [[ ! -e "$release/state.json" || -f "$release/paused" ]] || die "恢复前须暂停生产发布并排空写入"
+    fi
     exec 8< "$f"
+    gzip -t "$f" || die "损坏的备份"
     db_backup >/dev/null        # 恢复前先留一份现场
     log "恢复数据库 <- $f"
     gunzip -c <&8 | mysql_exec mysql -uroot "$MYSQL_DB" \
